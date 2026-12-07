@@ -104,3 +104,27 @@ test('a finished round replays exactly from its record (deal, reshuffles, moves)
   }
   assert.equal(checked, 40);
 });
+test('going out, a wild goes to an open set before a closed clean canasta (keeps the 500)', async () => {
+  const B = await import('../bot.js'), id = (r, s, d = 0) => d * 52 + s * 13 + r - 2, JK = 104;
+  const g = E.newGame(0); g.turn = 0; g.phase = 'play';
+  const Ks = [0, 1, 2, 3].map(s => id(13, s)).concat([0, 1, 2].map(s => id(13, s, 1)));
+  g.melds = [[{ id: 1, type: 'set', rank: 13, cards: Ks }, { id: 2, type: 'set', rank: 5, cards: [id(5, 0), id(5, 1), id(5, 2)] }], [{ id: 3, type: 'set', rank: 9, cards: [id(9, 0, 1), id(9, 1, 1), id(9, 2, 1)] }]];
+  g.hands[0] = [JK, id(5, 3), id(5, 0, 1), id(6, 1)]; g.nextMeld = 4;
+  const ops = B.goOutOps(E.view(g, 0)); assert.ok(ops);
+  E.meld(g, 0, ops); assert.equal(E.countWild(g.melds[0][0].cards), 0); assert.equal(E.scoreTeam(g, 0, 0).clean, 1);
+});
+test('stock and pile both empty: the round ends instead of getting stuck', () => {
+  const g = E.newGame(0); g.melds = [[], []]; g.stock = []; g.pile = []; g.turn = 1; g.phase = 'draw'; g.hands[1] = [5];
+  E.draw(g, 1); assert.equal(g.phase, 'roundEnd'); assert.equal(g.result.out, -1);
+});
+test('round story: fed piles, wilds and fitting cards left in hand', async () => {
+  const { decide } = await import('../bot.js');
+  for (let k = 0; k < 20; k++) {
+    const g = E.newGame(k & 3);
+    while (g.phase === 'draw' || g.phase === 'play') E.act(g, g.turn, decide(E.view(g, g.turn)));
+    const s = E.roundStory(g), takes = g.log.filter(e => e.t === 'take');
+    assert.equal(s.teams[0].takes + s.teams[1].takes, takes.length);
+    for (const t of [0, 1]) for (const f of s.teams[t].fed) { assert.equal(f.seat & 1, t); assert.ok(f.n >= 8); }
+    s.seats.forEach((x, i) => assert.equal(x.wilds, g.result.hands[i].filter(E.isWild).length));
+  }
+});

@@ -121,7 +121,7 @@ function drawStock(g, rnd = Math.random) {
 }
 const pick = (g, seat, c) => { const i = g.hands[seat].indexOf(c); if (i < 0) bad('הקלף לא ביד שלך'); g.hands[seat].splice(i, 1);
   const k = g.known[seat].indexOf(c); if (k >= 0) g.known[seat].splice(k, 1); };
-const need = (g, seat, phase) => { if (g.phase !== phase) bad(phase === 'draw' ? 'כבר לקחת קלף' : 'קודם צריך לקחת קלף'); if (g.turn !== seat) bad('זה לא התור שלך'); };
+const need = (g, seat, phase) => { if (g.turn !== seat) bad('זה לא התור שלך'); if (g.phase !== phase) bad(phase === 'draw' ? 'כבר לקחת קלף' : 'קודם צריך לקחת קלף'); };
 
 export function draw(g, seat) {
   need(g, seat, 'draw');
@@ -133,6 +133,7 @@ export function draw(g, seat) {
   g.justDrawn = g.hands[seat].slice(before);
   g.phase = 'play';
   log(g, { t: 'draw', seat });
+  if (c < 0) endRound(g, -1); // stock and pile are both empty: nobody can play on, scored like a round that cannot end
 }
 // How many matching naturals from hand are required to take the pile.
 export const pileNeed = pile => 2 + countWild(pile);
@@ -302,4 +303,22 @@ export function replayRound(rec, onStep = () => {}) {
     onStep(g, e);
   }
   return g;
+}
+// Where the points went in a finished round, from the moves themselves (no guessing).
+// fed: big piles (8+) the next player took right after a throw; wilds: jokers and 2s still in hand at the end;
+// fit: cards left in hand that could simply have been added to one of the team's sets; firstCan: team that closed a canasta first.
+export function roundStory(g) {
+  const from = g.log.findLastIndex(e => e.t === 'start'), T = [0, 1].map(() => ({ takes: 0, cards: 0, fed: [] }));
+  let last = -1, firstCan = -1;
+  for (const e of g.log.slice(Math.max(0, from))) {
+    if (e.t === 'discard') last = e.seat;
+    else if (e.t === 'take') { const t = teamOf(e.seat); T[t].takes++; T[t].cards += e.num || 0; if (last === ((e.seat + 3) & 3) && e.num >= 8) T[1 - t].fed.push({ seat: last, n: e.num }); }
+    else if (e.t === 'canasta' && firstCan < 0) firstCan = teamOf(e.seat);
+  }
+  const hands = g.result?.hands || g.hands, seats = hands.map((h, s) => {
+    const sets = new Set(g.melds[teamOf(s)].filter(m => m.type === 'set').map(m => m.rank ?? RANK[m.cards.find(c => !isWild(c))]));
+    const w = h.filter(isWild), fit = h.filter(c => !isWild(c) && !isThree(c) && sets.has(RANK[c]));
+    return { wilds: w.length, wildPts: sumVal(w), fit: fit.length, fitPts: sumVal(fit), hand: h.length, pts: sumVal(h) };
+  });
+  return { teams: T, seats, firstCan };
 }

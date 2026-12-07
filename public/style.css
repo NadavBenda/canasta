@@ -83,3 +83,14 @@ button.seat{color:#fff;background:#0003;font-weight:400}button.seat.picked{backg
 .capi{height:15px;vertical-align:-2px}
 .kbtn{margin-top:6px;width:100%}.mhand{display:flex;flex-wrap:wrap;gap:3px}.mhand .mc{width:34px;height:45px}.mh{border-radius:5px}.mh.kt{outline:3px solid #d3142f}.mh.kg{outline:3px solid #12a150}.box .zone .melds .stk:not(.closed) .mc{width:42px;height:56px}
 .stk.closed .mc{height:111px}
+/* touch targets at least ~44px without making the top bar taller */
+.bar button{position:relative}.bar button::after{content:"";position:absolute;inset:-9px -7px}
+.card{-webkit-touch-callout:none;user-select:none}
+.status .why{font-weight:400;opacity:.85}.status .mini{min-height:0;height:20px;padding:0 8px;font-size:12px;margin-inline-start:6px;vertical-align:middle}
+.stack b.big{display:inline-block;background:#c8102e;color:#fff;border-radius:6px;padding:0 5px;font-size:14px}
+.warn{flex:none;text-align:center;font-size:12.5px;font-weight:700;background:#8b1020;color:#fff;padding:2px 6px}
+.story{font-size:13px;margin:8px 0 2px;padding:6px 8px;border-radius:8px;background:#0001;line-height:1.5}.story b{display:block;margin-bottom:2px}
+/* a phone on its side leaves no room for the table */
+#turnPhone{display:none}
+@media (orientation:landscape) and (max-height:480px){#turnPhone{display:flex;position:fixed;inset:0;z-index:99;background:#14532d;color:#fff;align-items:center;justify-content:center;font-size:22px;text-align:center;padding:20px}}
+.hab td,.hab th{font-size:12.5px;padding:3px 4px}.hab td:first-child{text-align:right}

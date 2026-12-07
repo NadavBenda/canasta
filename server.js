@@ -32,8 +32,8 @@ function nextCoach() { if (running || !cqueue.length) return; running = cqueue.s
 const stopCoach = id => Atomics.store(stopFlag, 0, id);
 // A move is studied while the others play: until the same player's turn comes back,
 // or the next human move needs the coach (that one then starts and this one keeps what it has).
-function addCoach(room, seat, round, turn, id, rs) {
-  if (!rs || room.game?.round !== round) return;
+function addCoach(room, seat, round, turn, id, rs, deal) {
+  if (!rs || room.game?.round !== round || (deal && room.game.deal !== deal)) return; // a restarted deal keeps the round number
   room.coach = (room.coach || []).filter(x => x.round === round);
   rs.forEach((r, i) => {
     const x = { id: id * 2 + i, seat, turn, round, ...r };
@@ -55,8 +55,8 @@ function queueJob(job) {
 // After the move: studies what could not be prepared (the whole turn with what was laid down).
 function coachMove(room, seat, v, a, extra) {
   if (!COACH || room.seats[seat]?.auto) return;
-  const id = ++cid, round = room.game.round, turn = room.game.turns;
-  queueJob({ id, room, seat, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, rs) });
+  const id = ++cid, round = room.game.round, turn = room.game.turns, deal = room.game.deal;
+  queueJob({ id, room, seat, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, rs, deal) });
 }
 // While a person is on turn: study every choice they could make, so the verdict is ready the moment they choose.
 const preKey = (g, s) => `${g.round}:${g.turns}:${g.phase}:${g.pile.length}:${g.hands[s].slice().sort((x, y) => x - y).join(',')}`;
@@ -70,14 +70,14 @@ function coachPreStart(room) {
 }
 // The person chose: stop the study and judge exactly that choice. Falls back to studying afterwards if there was no time.
 function coachChoice(room, seat, key, before, a, extra) {
-  const pre = room._pre, g = room.game, round = g.round, turn = g.turns;
+  const pre = room._pre, g = room.game, round = g.round, turn = g.turns, deal = g.deal;
   const fallback = () => coachMove(room, seat, before, a, extra);
   if (!COACH || !pre || pre.key !== key || pre.seat !== seat) return fallback();
   room._pre = null;
   const finish = () => {
     const x = pre.result ? coachPick(pre.v, pre.result, a) : null;
-    if (x) addCoach(room, seat, round, turn, pre.id, [x]);
-    if (!x && (a.type !== 'discard' || !pre.result || pre.result.k < 25)) return fallback();
+    if (x) addCoach(room, seat, round, turn, pre.id, [x], deal);
+    if (!x && (a.type !== 'discard' || !pre.result || pre.result.k < 50)) return fallback();
     if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true }); // the turn as a whole is judged afterwards
   };
   if (pre.result !== undefined) finish(); else { pre.onDone = finish; stopCoach(pre.id); }
@@ -141,15 +141,54 @@ function payload(room, c) {
   }
   const ended = g && (g.phase === 'roundEnd' || g.phase === 'gameOver');
   return { t: 'state', ver: VER, level: levelOf(room)[0] === 'hard' && levelOf(room)[1] === 'perfect' ? 'expert' : room.level || 'hard', memory: room.memory || 'human', helpers: room.helpers !== false, coach: (room.coach || []).filter(x => x.round === g?.round && (ended || x.seat === seat)), thoughts: ended ? room.th : undefined, // revealed only after the round
-    code: room.code, seat, seats, game };
+    code: room.code, seat, seats, game, ready: ended ? room.ready?.seats || [] : undefined, story: ended ? E.roundStory(g) : undefined };
+}
+// Next round / new game starts when every person at the table who is here has pressed (computer players never wait).
+function ready(room, seat) {
+  const g = room.game; if (!g || (g.phase !== 'roundEnd' && g.phase !== 'gameOver')) return;
+  const key = g.phase + g.round; if (room.ready?.key !== key) room.ready = { key, seats: [] };
+  if (seat != null && !room.ready.seats.includes(seat)) room.ready.seats.push(seat);
+  if (!room.ready.seats.length) return;
+  const wait = room.seats.map((s, i) => i).filter(i => room.seats[i].pid && !room.seats[i].auto && online(room, room.seats[i].pid) && !room.ready.seats.includes(i));
+  if (wait.length) return;
+  room.ready = null;
+  if (g.phase === 'roundEnd') E.startRound(g); else { room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; }
+}
+// ---- habits: a few numbers per person over every saved round, with the trend of the latest ones ----
+const pidTag = pid => crypto.createHash('sha256').update('canasta:' + pid).digest('hex').slice(0, 12); // the archive never holds the id itself
+function roundHabits(rec, seat) {
+  const from = rec.log.findLastIndex(e => e.t === 'start'), h = { b3: 0, b3big: 0, fed: 0, fedCards: 0, takes: 0, oppOut: 0, caught: 0, handPts: 0 };
+  let pile = 0, last = -1;
+  for (const e of rec.log.slice(Math.max(0, from))) {
+    if (e.t === 'start' || e.t === 'reshuffle') pile = 0;
+    else if (e.t === 'discard') { if (e.seat === seat && E.isThree(e.card)) { h.b3++; if (pile >= 6) h.b3big++; } pile++; last = e.seat; }
+    else if (e.t === 'take') { if (e.seat === seat) h.takes++; if (last === seat && e.seat === ((seat + 1) & 3) && e.num >= 8) { h.fed++; h.fedCards += e.num; } pile = 0; }
+  }
+  const out = rec.result?.out, hand = rec.result?.hands?.[seat] || [];
+  if (out >= 0 && (out & 1) !== (seat & 1)) { h.oppOut = 1; h.caught = hand.some(E.isWild) ? 1 : 0; h.handPts = E.sumVal(hand); }
+  return h;
+}
+function habits(room, seat) {
+  const me = room.seats[seat], tag = pidTag(me.pid), rows = [], seen = new Set();
+  let lines = []; try { lines = fs.readFileSync(path.join(DATA, 'archive.jsonl'), 'utf8').split('\n'); } catch {}
+  for (const l of lines) {
+    let r; try { r = JSON.parse(l); } catch { continue; }
+    const k = r.code + ':' + r.round + ':' + r.scores; if (seen.has(k)) continue; seen.add(k);
+    const i = r.who ? r.who.indexOf(tag) : r.seats.indexOf(me.name); if (i < 0) continue;
+    rows.push({ level: r.level, ...roundHabits(r, i) });
+  }
+  const sum = rs => { const t = { n: rs.length, b3: 0, b3big: 0, fed: 0, fedCards: 0, takes: 0, oppOut: 0, caught: 0, handPts: 0 }; for (const x of rs) for (const f in x) if (f !== 'level') t[f] += x[f]; return t; };
+  return { t: 'habits', all: sum(rows), recent: sum(rows.slice(-15)) };
 }
 const send = (c, m) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); };
 // Keep every finished round (moves + result) so we can later study how the game went.
 function archive(room) {
   const g = room.game; if (!g || (g.phase !== 'roundEnd' && g.phase !== 'gameOver')) return;
   const key = g.round + ':' + (g.log[0]?.n ?? 0); if (room.arch === key) return; room.arch = key; // saved with the room, so a restart does not archive the same round again
-  const rec = { at: new Date().toISOString(), code: room.code, seats: room.seats.map(s => (s.pid ? s.name : null)), level: room.level || 'hard', memory: room.memory || 'human', round: g.round, scores: g.scores, result: g.result, log: g.log,
-    starter: g.starter, deal: g.deal, reshuffled: g.reshuffled, scoresBefore: g.scores.map((x, i) => x - (g.result?.teams[i].total || 0)) };
+  const rec = { at: new Date().toISOString(), code: room.code, seats: room.seats.map(s => (s.pid ? s.name : null)), who: room.seats.map(s => (s.pid ? pidTag(s.pid) : null)), level: room.level || 'hard', memory: room.memory || 'human', round: g.round, scores: g.scores, result: g.result, log: g.log,
+    starter: g.starter, deal: g.deal, reshuffled: g.reshuffled, scoresBefore: g.scores.map((x, i) => x - (g.result?.teams[i].total || 0)),
+    // the coach's notes of this round, to check later whether following them paid off
+    coach: (room.coach || []).filter(x => x.round === g.round).map(({ snap, ...x }) => ({ ...x, why: (x.why || []).map(w => w.k) })) };
   fs.appendFile(path.join(DATA, 'archive.jsonl'), JSON.stringify(rec) + '\n', e => e && console.error(e));
 }
 function push(room) { archive(room); coachTurn(room); coachPreStart(room); room.last = Date.now(); for (const c of clients) if (c.room === room) send(c, payload(room, c)); save(); }
@@ -169,6 +208,7 @@ function handle(c, m) {
   switch (m.t) {
     case 'log': if (g && room.helpers !== false) send(c, { t: 'log', round: g.round, log: g.log.filter(e => e.t !== 'draw') }); return;
     case 'leave': c.room = null; push(room); return;
+    case 'habits': if (seat >= 0) send(c, habits(room, seat)); return;
     case 'sit': {
       const i = m.seat | 0; if (i < 0 || i > 3 || room.seats[i].pid) return send(c, { t: 'err', m: 'המקום תפוס' });
       if (seat >= 0) { if (g) return; room.seats[seat] = {}; }
@@ -184,14 +224,15 @@ function handle(c, m) {
     case 'helpers': if (seat < 0) return; room.helpers = !!m.on; break;
     case 'memory': if (seat < 0 || !['human', 'perfect'].includes(m.memory)) return; room.memory = m.memory; break;
     case 'level': if (seat < 0 || !['easy', 'medium', 'hard', 'expert'].includes(m.level)) return; room.level = m.level; delete room.memory; break;
-    case 'next': if (seat < 0 || g?.phase !== 'roundEnd') return; E.startRound(g); break;
-    case 'restart': if (seat < 0 || !g) return; try { E.restartRound(g); } catch (e) { if (!e.rule) throw e; return send(c, { t: 'err', m: e.message }); } room.th = []; room.thRound = g.round; break;
-    case 'newGame': if (seat < 0 || g?.phase !== 'gameOver') return; room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; break;
+    case 'next': if (seat < 0 || g?.phase !== 'roundEnd') return; ready(room, seat); break;
+    case 'restart': if (seat < 0 || !g) return; try { E.restartRound(g); } catch (e) { if (!e.rule) throw e; return send(c, { t: 'err', m: e.message }); } room.th = []; room.thRound = g.round;
+      room.coach = (room.coach || []).filter(x => x.round !== g.round); room.fed = {}; room._pre = null; room.ready = null; break;
+    case 'newGame': if (seat < 0 || g?.phase !== 'gameOver') return; ready(room, seat); break;
     case 'auto': { // let the computer play for someone who is away (or come back)
       const i = m.seat | 0, s = room.seats[i]; if (seat < 0 || !s?.pid) return;
       if (m.on && i !== seat && online(room, s.pid)) return send(c, { t: 'err', m: 'השחקן מחובר' });
       if (!m.on && i !== seat) return;
-      s.auto = !!m.on; break;
+      s.auto = !!m.on; ready(room); break;
     }
     case 'act': {
       if (seat < 0 || !g) return;
@@ -226,7 +267,7 @@ wss.on('connection', ws => {
   const c = { ws, pid: null, room: null }; clients.add(c); ws.alive = true;
   ws.on('pong', () => (ws.alive = true));
   ws.on('message', d => { let m; try { m = JSON.parse(d); } catch { return; } if (m?.t === 'ping') return send(c, { t: 'pong' }); try { handle(c, m); } catch (e) { console.error(e); } });
-  ws.on('close', () => { clients.delete(c); if (c.room) push(c.room); });
+  ws.on('close', () => { clients.delete(c); if (c.room) { ready(c.room); push(c.room); runBots(c.room); } });
   ws.on('error', () => {});
 });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { try { write(); } catch {} process.exit(0); });

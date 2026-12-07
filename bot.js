@@ -79,7 +79,7 @@ function buildOps(v, p, P, mode, order = 0) {
       if (m) {
         let use = cs;
         // Hold a pair back as "pile currency" unless it finishes a canasta now.
-        if (!dump && P.keepPairs && cs.length === 2 && m.cards.length + 2 !== 7 && m.cards.length + 2 < 7 && v.pile.length + v.stock > 12) use = [];
+        if (!dump && P.keepPairs && cs.length === 2 && m.cards.length + 2 < 7 && v.pile.length + v.stock > 12) use = [];
         else if (!dump && P.keepPairs && cs.length >= 3 && m.cards.length + cs.length < 7) use = cs.slice(0, cs.length - 2);
         if (use.length) { ops.push({ to: m.id, cards: use }); take(use); }
       } else if (cs.length >= 3) {
@@ -112,6 +112,9 @@ function buildOps(v, p, P, mode, order = 0) {
       if (cs.length === 2 && !p.sets[r]) { const x = w.splice(0, 1); const op = { cards: [...cs, ...x] }; ops.push(op); take(op.cards); state.push({ op, n: 2, k: 1, r }); }
     }
     for (const s of state) { const room = s.n - 1 - s.k; if (room > 0 && w.length && s.k > 0) give(s, Math.min(room, w.length)); }
+    // a wild on a closed clean canasta costs 200, so it goes anywhere else first
+    const red = s => s.k === 0 && s.n >= 7;
+    for (const s of state) { const room = s.n - 1 - s.k; if (room > 0 && w.length && !red(s)) give(s, Math.min(room, w.length)); }
     for (const s of state) { const room = s.n - 1 - s.k; if (room > 0 && w.length) give(s, Math.min(room, w.length)); }
   }
   return { ops, left: [...hand], haveCan };
@@ -295,7 +298,7 @@ export function meldAction(v, P = DEFAULTS, p = prep(v), mode = 'normal') {
   while (ops.length) {
     const n = ops.reduce((s, o) => s + o.cards.length, 0);
     const makes = ops.some(o => { const m = o.to != null && p.mine.find(x => x.id === o.to); const b = m ? m.cards.length : 0; return b < 7 && b + o.cards.length >= 7; });
-    const floor = makes ? (p.can ? 1 : 1) : P.minHand;
+    const floor = makes ? 1 : P.minHand;
     if (v.hand.length - n >= floor && valid(v, p, ops)) return { type: 'meld', ops };
     if (!p.opened) return null;
     ops = ops.slice(); ops.sort((a, b) => score(b) - score(a)); ops.pop();
@@ -693,7 +696,7 @@ function coachWhy(v, p, o) {
       const fit = p.sets[r] || p.seqs.some(m => m.cards.length < 7 && m.suit === SUIT[bc] && seqEnds(m).includes(r));
       const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);
       if (fit && cans >= 0.1) R.push({ w: 60, k: 'ownFit', card: bc, rank: r, seq: !p.sets[r] });
-      else if (p.nat[r].length === 2 && v.pile.length >= 4 && G.took === G.took) {
+      else if (p.nat[r].length === 2 && v.pile.length >= 4 && G.weTook - B.weTook >= 0.04) { // keeping the pair really did win the pile in the simulations
         const takeOurs = cans >= 0.08 || G.weOut - B.weOut >= 0.08;
         if (takeOurs) R.push({ w: 50, k: 'brokePair', rank: r });
       }
@@ -748,14 +751,17 @@ export function coachPick(v, pre, a, minSamples = 25) {
   const { cands, n, k, xs, stats } = pre;
   const same = c => (c[0].type === a.type && (a.type !== 'discard' || cardKey(c[0].card) === cardKey(a.card)));
   const me = cands.findIndex(same); if (me < 0) return null;
-  const diff = (i, j) => { let s = 0, q = 0; for (let t = 0; t < k; t++) { const d = xs[t * n + i] - xs[t * n + j]; s += d; q += d * d; } const m = s / k; return { m, se: Math.sqrt(Math.max(1, q / k - m * m) / k) }; };
-  let best = me; for (let i = 0; i < n; i++) if (i !== me && diff(i, best).m > 0) best = i;
+  // Picking the best of many moves and then measuring it on the same samples overstates the gain
+  // (with 11 equal moves one of them looks "clearly better" by luck). So the even samples choose, the odd ones measure.
+  const diff = (i, j, par = -1) => { let s = 0, q = 0, c = 0; for (let t = 0; t < k; t++) { if (par >= 0 && (t & 1) !== par) continue; const d = xs[t * n + i] - xs[t * n + j]; s += d; q += d * d; c++; } const m = s / c; return { m, se: Math.sqrt(Math.max(1, q / c - m * m) / c) }; };
+  const split = k >= 2 * minSamples, pick = split ? 0 : -1, meas = split ? 1 : -1;
+  let best = me; for (let i = 0; i < n; i++) if (i !== me && diff(i, best, pick).m > 0) best = i;
   const avg = i => { const s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / k) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
   const out = { kind: pre.kind, samples: k, pile: v.pile.length, next: (v.seat + 1) & 3, mine: { a: cands[me][cands[me].length - 1], st: avg(me) } };
-  if (best !== me) { const d = diff(best, me); Object.assign(out, { verdict: 'worse', gain: Math.round(d.m), se: Math.round(d.se), best: { a: cands[best][cands[best].length - 1], st: avg(best) } }); }
+  if (best !== me) { const d = diff(best, me, meas); if (d.m <= 0) return null; Object.assign(out, { verdict: 'worse', gain: Math.round(d.m), se: Math.round(d.se), best: { a: cands[best][cands[best].length - 1], st: avg(best) } }); }
   else { // the person picked the best: compare with the runner-up
-    let sec = -1, sd = null; for (let i = 0; i < n; i++) if (i !== me) { const d = diff(me, i); if (!sd || d.m < sd.m) { sd = d; sec = i; } }
-    if (sec < 0) return null;
+    let sec = -1, sd = null; for (let i = 0; i < n; i++) if (i !== me) { const d = diff(me, i, pick); if (!sd || d.m < sd.m) { sd = d; sec = i; } }
+    if (sec < 0) return null; sd = diff(me, sec, meas);
     Object.assign(out, { verdict: 'best', gain: Math.round(sd.m), se: Math.round(sd.se), best: { a: cands[sec][cands[sec].length - 1], st: avg(sec) } });
   }
   const p = prep(v); out.why = coachWhy(v, p, out);

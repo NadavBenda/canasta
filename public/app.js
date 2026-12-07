@@ -12,6 +12,7 @@ let code = (location.pathname.match(/^\/g\/([a-z0-9]+)/i) || [])[1] || null, nam
 let ws, st = null, queue = [], busy = false, sel = new Set(), staged = [], sortBy = store.get('sort') || 'rank', online = false, seenEnd = null, ver = null;
 let review = false, coachSeen = 0, coachNote = null, coachLvl = store.get('coachLvl') || (store.get('coach') === '0' ? 'off' : 'key');
 let flash = new Set(), marks = {}, marksKey = '', sent = false, turnKey = null;
+let lpAt = 0;
 
 function connect() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
@@ -21,6 +22,7 @@ function connect() {
   ws.onmessage = e => { const m = JSON.parse(e.data);
     if (m.t === 'err') { sent = false; if (m.gone) { code = null; st = null; queue = []; history.replaceState(null, '', '/'); } play('error'); toast(m.m); render(); }
     if (m.t === 'log' && logWanted) { logWanted = false; drawLog(m.log); }
+    if (m.t === 'habits') showHabits(m);
     if (m.t === 'state') { if (ver && m.ver && m.ver !== ver) return location.reload(); ver = m.ver; queue.push(m); pump(); } };
 }
 const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
@@ -306,20 +308,23 @@ function renderGame() {
   const total = stagedVal(), full = staged.some(s => { const q = groupCards(s); return q.length === 7 && E.classify(q)?.type === 'seq'; });
   const ready = staged.length && !trial(pileSt ? 'take' : 'meld', stagedOps());
   const selA = [...sel], targets = me >= 0 && !isEnd && opened ? g.melds[team].filter(m => selA.length && fits(m, selA)).map(m => m.id) : [];
-  const status = me < 0 ? 'צפייה בלבד' : drawP ? (pileSt ? 'מוסיפים סדרות מהיד עד למינימום ואז לוקחים' : 'התור שלך: לקיחה מהקופה או מהערמה') : playP ? (opened ? 'התור שלך: הורדה (רשות) ואז זריקה' : `התור שלך · להורדה ראשונה ${min}`) : st.seats[g.turn]?.bot || st.seats[g.turn]?.auto ? `🤖 ${esc(N(g.turn))} חושב<span class="dots"></span>` : `התור של ${esc(N(g.turn))}`;
+  const offTurn = !isEnd && !st.seats[g.turn]?.bot && !st.seats[g.turn]?.auto && !st.seats[g.turn]?.online && g.turn !== me;
+  const status = me < 0 ? 'צפייה בלבד' : drawP ? (pileSt ? 'מוסיפים סדרות מהיד עד למינימום ואז לוקחים' : noTake && g.pileCount ? `התור שלך: לקיחה מהקופה<small class="why"> · ערמה: ${esc(noTake)}</small>` : 'התור שלך: לקיחה מהקופה או מהערמה')
+    : offTurn ? `התור של ${esc(N(g.turn))} 💤 <button id="autoT" class="mini">לתת למחשב לשחק</button>` : playP ? (opened ? 'התור שלך: הורדה (רשות) ואז זריקה' : `התור שלך · להורדה ראשונה ${min}`) : st.seats[g.turn]?.bot || st.seats[g.turn]?.auto ? `🤖 ${esc(N(g.turn))} חושב<span class="dots"></span>` : `התור של ${esc(N(g.turn))}`;
   const zone = (t, title, cls, empty) => `<div class="zone" data-zone="${t}"><h4><span class="r3">${red3(g.red3[t].length)}</span><span class="${cls}">${title}</span>${g.melds[t].length ? `<span class="pts">${fmt(tablePts(g.melds[t], g.red3[t].length))} על השולחן</span>` : `<span class="empty">${empty}</span>`}</h4>${g.melds[t].length ? `<div class="melds">${g.melds[t].map(m => meldHtml(m, t, t === team && targets.includes(m.id) ? 'target' : '', t === team ? `data-m="${m.id}"` : `data-info="${m.id}"`)).join('')}</div>` : ''}</div>`;
   app.innerHTML = `<div class="bar"><button id="menu">☰</button>${canFs() ? `<button id="fs" aria-label="מסך מלא">${IC.full}</button>` : ''}<div class="sc"><span class="us-c">אנחנו <b dir="ltr">${fmt(g.scores[team])}</b></span><span class="them-c">הם <b dir="ltr">${fmt(g.scores[them])}</b></span></div><span>סיבוב ${g.round}</span></div>
   ${online ? '' : '<div class="off-banner">אין חיבור, מנסה שוב…</div>'}
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>הקלפים שנשארו ביד</b>${[0, 1, 2, 3].map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>קופה ${g.stock}</span></div>
-  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${g.pileTop >= 0 ? face(g.pileTop) : '<div class="face slot"></div>'}<span>ערמה ${g.pileCount}${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}</span></div>
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${g.pileTop >= 0 ? face(g.pileTop) : '<div class="face slot"></div>'}<span>ערמה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בערמה">${IC.eye}<span>הצצה</span></button>` : ''}
   <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${g.log.filter(e => e.t !== 'draw').slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
   ${staged.length ? `<div class="staged">${staged.map((s, i) => `<div class="sg ${s.pile ? 'pl-g' : ''}" data-st="${i}">${groupCards(s).map(c => `<span data-sc="${c}">${small(c)}</span>`).join('')}${s.pile && !E.classify(groupCards(s)) ? '?' : ''}</div>`).join('')}<b class="tot">${opened ? total + ' נק׳' : full ? 'עולה ✓' : `${total}/${min}${total < min ? ` (חסר ${min - total})` : ' ✓'}`}</b>${pileSt || playP ? `<button id="open" ${ready ? '' : 'disabled'}>${pileSt ? 'לקחת ולרדת' : opened ? 'להוריד הכול' : 'לרדת'}</button>` : ''}<button id="unst" class="ghost">✕</button></div>` : ''}
   ${me >= 0 && g.turns >= E.RULES.longTurns && !isEnd ? '<button id="replay" class="ghost">סיבוב ארוך? להתחיל אותו מחדש בלי ניקוד</button>' : ''}
-  ${isEnd && review ? `<div class="revbar"><button id="back" class="sec">לסיכום הניקוד</button>${me >= 0 ? `<button id="nx2">${g.phase === 'gameOver' ? 'משחק חדש' : 'לסיבוב הבא'}</button>` : ''}</div>` : `<div class="status ${myTurn ? 'me' : ''}">${status}</div>`}
+  ${outWarn(g, me, base, them, myTurn)}
+  ${isEnd && review ? `<div class="revbar"><button id="back" class="sec">לסיכום הניקוד</button>${me >= 0 ? `<button id="nx2" ${iAmReady() ? 'disabled' : ''}>${nxLabel()}</button>` : ''}</div>` : `<div class="status ${myTurn ? 'me' : ''}">${status}</div>`}
   ${coachNote && !isEnd && !(me >= 0 && g.turn === me) && (coachNote.shown = true) ? `<div class="coach" id="coachN"><b>${coachNote.verdict === 'best' ? '👍' : '💡'} המאמן</b> ${coachText(coachNote)}<span class="x">✕</span></div>` : ''}
   <div class="hand">${rowsHtml.join('') || '<div class="row" style="height:74px"></div>'}</div>
   <div class="acts"><button class="sm" id="sort" aria-label="סידור"><b>${sortBy === 'rank' ? '7' : '♥'}</b><i>${sortBy === 'rank' ? 'מספר' : 'צורה'}</i></button><button class="sm ${sel.size ? 'lit' : ''}" id="mark" aria-label="סימון אישי">${IC.pin}<i>סימון</i></button>
@@ -330,7 +335,15 @@ function renderGame() {
   for (const o of [17, 15, 13, 11.5, 10]) { sc.style.setProperty('--o', o + 'px'); sizeClosed(sc, g, o); if (sc.scrollHeight <= sc.clientHeight + 1) break; }
   sc.scrollTop = scrollTop;
   const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
-  app.querySelectorAll('[data-c]').forEach(e => (e.onclick = () => { const c = +e.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); render(); }));
+  app.querySelectorAll('[data-c]').forEach(e => {
+    let t = null; const stop = () => { clearTimeout(t); t = null; };
+    e.onpointerdown = () => { stop(); t = setTimeout(() => { // a long press picks every card of that rank
+      t = null; const c = +e.dataset.c; if (isWild(c)) return; lpAt = Date.now();
+      const same = hand.filter(x => !isWild(x) && RANK[x] === RANK[c]), all = same.every(x => sel.has(x));
+      same.forEach(x => (all ? sel.delete(x) : sel.add(x))); if (opt.vib) navigator.vibrate?.(15); render(); }, 450); };
+    e.onpointerup = e.onpointerleave = e.onpointercancel = stop; e.oncontextmenu = ev => ev.preventDefault();
+    e.onclick = () => { if (Date.now() - lpAt < 800) return; const c = +e.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); render(); };
+  });
   app.querySelectorAll('[data-m]').forEach(e => (e.onclick = () => { const id = +e.dataset.m; if (sel.size && !isEnd) { if (playP) return addTo(id); const tm = g.melds[team].find(m => m.id === id), pre = staged.find(s => s.to === id)?.cards ?? []; return fits(tm, [...pre, ...sel]) ? stageTo(id, [...sel]) : toast('הקלפים לא מתאימים לסדרה הזו'); } showMeld(g.melds[team].find(m => m.id === id)); }));
   app.querySelectorAll('[data-info]').forEach(e => (e.onclick = () => showMeld(g.melds[them].find(m => m.id === +e.dataset.info))));
   app.querySelectorAll('[data-st]').forEach(e => (e.onclick = () => { const s = staged[+e.dataset.st];
@@ -339,6 +352,7 @@ function renderGame() {
     else if (me < 0 && s.bot && confirm('לשבת במקום המחשב?')) { name = prompt('השם שלך', name) || name || 'אורח'; store.set('name', name); send({ t: 'sit', seat: i, name }); } }));
   on('#sort', () => { sortBy = sortBy === 'rank' ? 'suit' : 'rank'; store.set('sort', sortBy); render(); });
   on('#coachN', () => { coachNote = null; render(); });
+  on('#autoT', () => send({ t: 'auto', seat: g.turn, on: true }));
   on('#peek', () => showPile()); on('#logx', showLog); on('#fs', fullscreen); on('#back', () => { review = false; seenEnd = null; render(); }); on('#nx2', () => send({ t: g.phase === 'gameOver' ? 'newGame' : 'next' }));
   on('#mark', toggleMark); on('#menu', showMenu);
   on('#replay', () => confirm('להתחיל את הסיבוב הזה מחדש? הנקודות שלו לא ייספרו.') && send({ t: 'restart' }));
@@ -352,7 +366,9 @@ function renderGame() {
   if (!busy) endModal();
 }
 const stagedOps = () => { const p = staged.find(s => s.pile); return [...(p ? [{ cards: p.cards }] : []), ...staged.filter(s => !s.pile).map(s => (s.to != null ? { to: s.to, cards: s.cards } : { cards: s.cards }))]; };
-function addTo(id) { const m = st.game.melds[st.seat & 1].find(x => x.id === id), cards = [...sel]; if (!fits(m, cards)) return toast('הקלפים לא מתאימים לסדרה הזו'); act({ type: 'meld', ops: [{ to: id, cards }] }); }
+// A wild on a closed clean canasta turns 500 into 300: ask first.
+const spoils = (m, cards) => m && m.type === 'set' && m.cards.length >= 7 && !m.cards.some(isWild) && cards.some(isWild) && !confirm('הג׳וקר יהפוך את הקנסטה האדומה לשחורה (500 ← 300, כלומר ‎-200). להמשיך?');
+function addTo(id) { const m = st.game.melds[st.seat & 1].find(x => x.id === id), cards = [...sel]; if (!fits(m, cards)) return toast('הקלפים לא מתאימים לסדרה הזו'); if (spoils(m, cards)) return; act({ type: 'meld', ops: [{ to: id, cards }] }); }
 function stage(groups) { // add groups to what is being prepared
   for (const cards of groups) {
     const k = E.classify(cards), same = staged.find(x => { if (x.to != null) return false; const q = groupCards(x); return k?.type === 'set' && q.filter(c => !isWild(c)).every(c => RANK[c] === k.rank); });
@@ -386,7 +402,7 @@ function drawLog(list, loading) { // the whole round, newest first
   modal.innerHTML = `<div class="box"><h2>מה קרה בסיבוב</h2><div class="log full">${items.map(e => `<div>${logHtml(e)}</div>`).join('') || 'עוד לא קרה כלום'}${loading ? '<div style="opacity:.6">טוען את כל הסיבוב…</div>' : ''}</div><div class="btns"><button id="x">סגירה</button></div></div>`;
   close('#x');
 }
-function stageTo(id, cards) { const s = staged.find(x => x.to === id); if (s) s.cards.push(...cards); else staged.push({ to: id, cards }); sel.clear(); play('meld'); render(); }
+function stageTo(id, cards) { if (spoils(st.game.melds[st.seat & 1].find(x => x.id === id), cards)) return; const s = staged.find(x => x.to === id); if (s) s.cards.push(...cards); else staged.push({ to: id, cards }); sel.clear(); play('meld'); render(); }
 function meldSelected() {
   const g = st.game, team = st.seat & 1, cards = [...sel], opened = g.melds[team].length > 0;
   if (!opened || g.turn !== st.seat || g.phase !== 'play' || busy) { // prepare only
@@ -443,11 +459,37 @@ function showPile() { // everything in the pile was thrown face up
 const canFs = () => !!document.documentElement.requestFullscreen && !matchMedia('(display-mode: fullscreen)').matches || !!document.fullscreenElement;
 async function fullscreen() { try { document.fullscreenElement ? await document.exitFullscreen() : await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { toast('הדפדפן לא מאפשר מסך מלא'); } }
 function close(id) { $(id).onclick = () => { modal.innerHTML = ''; }; }
+// ---- round end: everyone presses when ready; a short account of where the points went ----
+const iAmReady = () => (st.ready || []).includes(st.seat);
+function nxLabel() {
+  const g = st.game, over = g.phase === 'gameOver', r = st.ready || [];
+  const wait = st.seats.map((s, i) => i).filter(i => !st.seats[i].bot && !st.seats[i].auto && st.seats[i].online && !r.includes(i));
+  if (r.includes(st.seat)) return `מחכים ל${wait.map(i => esc(N(i))).join(' ול') || 'שאר השחקנים'}…`;
+  const others = r.filter(i => i !== st.seat).map(i => esc(N(i)));
+  return (over ? 'משחק חדש' : 'לסיבוב הבא') + (others.length ? ` (${others.join(', ')} ${others.length > 1 ? 'מוכנים' : 'מוכן'})` : '');
+}
+function storyHtml(t) {
+  const S = st.story; if (!S || st.seat < 0) return '';
+  const T = S.teams, mine = [0, 1, 2, 3].filter(i => (i & 1) === t), L = [];
+  const fed = T[t].fed; if (fed.length) L.push(`🍽️ ערמות גדולות שהלכו להם מיד אחרי זריקה שלנו: ${fed.map(f => `${f.n} קלפים (אחרי ${esc(N(f.seat))})`).join(', ')}`);
+  L.push(`📥 לקיחות ערמה: אנחנו ${T[t].takes}${T[t].cards ? ` (${T[t].cards} קלפים)` : ''}, הם ${T[1 - t].takes}${T[1 - t].cards ? ` (${T[1 - t].cards} קלפים)` : ''}`);
+  const caught = !(st.game.result.out >= 0 && (st.game.result.out & 1) === t); // when we went out, what the partner held was no mistake
+  const w = mine.filter(i => S.seats[i].wilds); if (caught && w.length) L.push(`🃏 ג׳וקרים ו-2 שנשארו ביד: ${w.map(i => `${esc(N(i))} ${S.seats[i].wilds} (‎-${S.seats[i].wildPts})`).join(', ')}`);
+  const f = mine.filter(i => S.seats[i].fit); if (caught && f.length) L.push(`➕ קלפים שהתאימו לסדרה שלנו ונשארו ביד: ${f.map(i => `${esc(N(i))} ${S.seats[i].fit} (‎-${S.seats[i].fitPts})`).join(', ')}`);
+  if (S.firstCan >= 0) L.push(`🏁 קנסטה ראשונה: ${S.firstCan === t ? 'אנחנו' : 'הם'}`);
+  return `<div class="story"><b>לאן הלכו הנקודות</b>${L.map(x => `<div>${x}</div>`).join('')}</div>`;
+}
+// The other team has a canasta and one of them is nearly out: say so while there is still time to lay cards down.
+function outWarn(g, me, base, them, myTurn) {
+  if (me < 0 || !myTurn || st.helpers === false || !E.hasCanasta(g.melds[them])) return '';
+  const low = Math.min(g.counts[(base + 1) & 3], g.counts[(base + 3) & 3]); if (low > 4) return '';
+  return `<div class="warn">⚠️ הם יכולים לצאת (לאחד מהם נשארו ${low}). כדאי להוריד מה שאפשר · ביד: ${E.sumVal(g.hand)} נק׳</div>`;
+}
 function endModal() {
   const g = st.game;
   if (g.phase !== 'roundEnd' && g.phase !== 'gameOver') { review = false; if (seenEnd) { modal.innerHTML = ''; seenEnd = null; } return; }
   if (review) return;
-  const key = g.phase + g.round; if (seenEnd === key) return; seenEnd = key;
+  const key = g.phase + g.round; if (seenEnd === key) { const b = $('#nx'); if (b) { b.innerHTML = nxLabel(); b.disabled = iAmReady(); } return; } seenEnd = key;
   const t = st.seat < 0 ? 0 : st.seat & 1, A = g.result.teams[t], B = g.result.teams[1 - t];
   const row = (l, f) => `<tr><td>${l}</td><td dir="ltr">${f(A)}</td><td dir="ltr">${f(B)}</td></tr>`;
   const over = g.phase === 'gameOver';
@@ -455,20 +497,34 @@ function endModal() {
   <table><tr><th></th><th>אנחנו</th><th>הם</th></tr>${row('קנסטה עולה', x => x.seq)}${row('קנסטה אדומה', x => x.clean)}${row('קנסטה שחורה', x => x.dirty)}${row('בונוס קנסטות', x => fmt(x.bonus))}${row('קלפים על השולחן', x => fmt(x.table))}${row('3 אדומים', x => `${x.red3pts} (${x.red3})`)}${row('יציאה', x => x.out)}${row('קלפים ביד', x => fmt(-x.hand))}
   <tr class="tot"><td>הסיבוב</td><td dir="ltr">${fmt(A.total)}</td><td dir="ltr">${fmt(B.total)}</td></tr><tr class="tot"><td>סך הכול</td><td dir="ltr">${fmt(g.scores[t])}</td><td dir="ltr">${fmt(g.scores[1 - t])}</td></tr></table>
   ${[A, B].map((x, i) => (x.canasta ? '' : `<div>${i ? 'להם' : 'לנו'} אין קנסטה, ולכן הכול נספר במינוס.</div>`)).join('')}
+  ${storyHtml(t)}
   <div style="font-size:13px;margin-top:6px">${g.result.hands.map((h, i) => (h.length ? `<div><b>${esc(N(i))}:</b> ${sorted(h).map(mini).join('')}</div>` : '')).join('')}</div>
-  <div class="btns"><button id="rv" class="ghost">לראות את הלוח</button>${st.seat >= 0 ? '<button id="cs" class="ghost">המאמן</button>' : ''}${st.seat >= 0 ? `<button id="nx">${over ? 'משחק חדש' : 'לסיבוב הבא'}</button>` : ''}</div></div>`;
+  <div class="btns"><button id="rv" class="ghost">לראות את הלוח</button>${st.seat >= 0 ? '<button id="cs" class="ghost">המאמן</button>' : ''}${st.seat >= 0 ? `<button id="nx" ${iAmReady() ? 'disabled' : ''}>${nxLabel()}</button>` : ''}</div></div>`;
   if ($('#cs')) $('#cs').onclick = showCoach;
   $('#rv').onclick = () => { review = true; modal.innerHTML = ''; render(); };
   if ($('#th')) $('#th').onclick = showThoughts;
   if ($('#nx')) $('#nx').onclick = () => send({ t: over ? 'newGame' : 'next' });
 }
+// Habits over all saved rounds: the numbers that cost the most points, with a goal for each.
+function showHabits(m) {
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '—'), per = (a, n) => (n ? (a / n).toFixed(2) : '—'), per10 = (a, n) => (n ? ((10 * a) / n).toFixed(1) : '—');
+  const R = [
+    ['ערמות גדולות (8+) שהבא אחריך לקח מיד אחרי זריקה שלך, ל-10 סיבובים', x => per10(x.fed, x.n) + (x.fedCards ? ` (${x.fedCards} קלפים)` : ''), 'פחות מ-1'],
+    ['3 שחורים שנזרקו לערמה של 6 קלפים ומעלה', x => `${pct(x.b3big, x.b3)} (${x.b3big}/${x.b3})`, '30% ומעלה'],
+    ['נתפסת עם ג׳וקר או 2 ביד כשהם יצאו', x => `${pct(x.caught, x.oppOut)} (${x.caught}/${x.oppOut})`, 'פחות מ-30%'],
+    ['נקודות ביד כשהם יצאו, בממוצע', x => (x.oppOut ? Math.round(x.handPts / x.oppOut) : '—'), 'פחות מ-60'],
+    ['לקיחות ערמה לסיבוב', x => per(x.takes, x.n), '0.5 ומעלה'],
+  ];
+  modal.innerHTML = `<div class="box"><h2>ההרגלים שלי</h2>${m.all.n ? `<table class="hab"><tr><th></th><th>הכול (${m.all.n})</th><th>אחרונים (${m.recent.n})</th><th>יעד</th></tr>${R.map(([t, f, goal]) => `<tr><td>${t}</td><td>${f(m.all)}</td><td>${f(m.recent)}</td><td>${goal}</td></tr>`).join('')}</table><div style="font-size:12px;opacity:.8;margin-top:6px">מכל הסיבובים השמורים שבהם שיחקת. "אחרונים" הם 15 הסיבובים האחרונים, כדי לראות אם ההרגל משתפר.</div>` : '<div>עוד אין סיבובים שמורים שלך.</div>'}<div class="btns"><button id="x">סגירה</button></div></div>`;
+  close('#x');
+}
 function showMenu() {
   const g = st.game, t = st.seat < 0 ? 0 : st.seat & 1, sw = (k, l) => `<button class="${opt[k] ? 'sec' : 'ghost'}" data-opt="${k}">${l}: ${opt[k] ? 'פועל' : 'כבוי'}</button>`;
   modal.innerHTML = `<div class="box"><h2>תפריט</h2><table><tr><th>סיבוב</th><th>אנחנו</th><th>הם</th></tr>${g.history.map((h, i) => `<tr><td>${i + 1}</td><td dir="ltr">${fmt(h.pts[t])}</td><td dir="ltr">${fmt(h.pts[1 - t])}</td></tr>`).join('')}</table>
-  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button></div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
+  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button>${st.seat >= 0 ? '<button id="hb" class="ghost">ההרגלים שלי</button>' : ''}</div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
   if ($('#nmv')) $('#nmv').onclick = askRename;
   $('#cso').onchange = e => { coachLvl = e.target.value; store.set('coachLvl', coachLvl); if (coachLvl === 'off') coachNote = null; showMenu(); };
-  bindLevel(); close('#x'); $('#rl').onclick = showRules; $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
+  bindLevel(); close('#x'); $('#rl').onclick = showRules; if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
   modal.querySelectorAll('[data-opt]').forEach(b => (b.onclick = () => { setOpt(b.dataset.opt, !opt[b.dataset.opt]); if (opt.sound) play('turn'); showMenu(); }));
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };
 }

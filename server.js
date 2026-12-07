@@ -1,0 +1,234 @@
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
+import { Worker } from 'node:worker_threads'; import { fileURLToPath } from 'node:url'; import { WebSocketServer } from 'ws';
+import * as E from './public/engine.js'; import { decide, coachPick } from './bot.js';
+const DIR = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(DIR, 'public'), DATA = process.env.DATA || path.join(DIR, 'data');
+const PORT = +process.env.PORT || 8473, BUDGET = +process.env.BUDGET || 900, PACE = +(process.env.PACE ?? 1300), SAME = +(process.env.SAME ?? 2400); // SAME: between steps of one bot's turn
+fs.mkdirSync(DATA, { recursive: true });
+const FILE = path.join(DATA, 'rooms.json'); let rooms = {};
+try { rooms = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
+for (const c in rooms) if (Date.now() - rooms[c].last > 60 * 864e5) delete rooms[c];
+let saveT = null;
+const write = () => { fs.writeFileSync(FILE + '.tmp', JSON.stringify(rooms, (k, v) => (k[0] === '_' || k === 'tstart' || k === 'fed' ? undefined : v))); fs.renameSync(FILE + '.tmp', FILE); };
+const save = () => { saveT ??= setTimeout(() => { saveT = null; write(); }, 400); };
+
+// ---- bots ----
+let worker, wid = 0; const jobs = new Map();
+function spawn() {
+  worker = new Worker(path.join(DIR, 'botworker.js'));
+  worker.on('message', ({ id, a, why }) => { jobs.get(id)?.({ a, why }); jobs.delete(id); });
+  worker.on('error', e => { console.error(e); for (const f of jobs.values()) f({}); jobs.clear(); spawn(); });
+}
+spawn();
+// The coach runs in its own worker so it never slows the computer players down.
+let coachW, cid = 0, running = null; const cjobs = new Map(), cqueue = [];
+const COACH = +(process.env.COACH ?? 30000); // longest a single move may be studied; normally it stops earlier
+const stopFlag = new Int32Array(new SharedArrayBuffer(4)); // the id of the job that should stop now
+function spawnCoach() {
+  coachW = new Worker(path.join(DIR, 'coachworker.js'), { workerData: { stop: stopFlag.buffer } });
+  coachW.on('message', ({ id, r }) => { if (process.env.COACH_LOG) console.log('coach job', id, 'samples', r?.samples ?? 0, r?.verdict ?? '-'); const j = cjobs.get(id); cjobs.delete(id); running = null; j?.done(r); nextCoach(); });
+  coachW.on('error', e => { console.error(e); for (const j of cjobs.values()) j.done(null); cjobs.clear(); cqueue.length = 0; running = null; spawnCoach(); });
+}
+function nextCoach() { if (running || !cqueue.length) return; running = cqueue.shift(); coachW.postMessage(running.msg); }
+const stopCoach = id => Atomics.store(stopFlag, 0, id);
+// A move is studied while the others play: until the same player's turn comes back,
+// or the next human move needs the coach (that one then starts and this one keeps what it has).
+function addCoach(room, seat, round, turn, id, rs) {
+  if (!rs || room.game?.round !== round) return;
+  room.coach = (room.coach || []).filter(x => x.round === round);
+  rs.forEach((r, i) => {
+    const x = { id: id * 2 + i, seat, turn, round, ...r };
+    // a rule of thumb the third time the same clear mistake comes back in this game
+    if (x.verdict === 'worse' && x.gain >= 80 && x.gain > 2 * x.se) for (const w of x.why) {
+      const t = ((room.tips ||= {})[seat] ||= {}); t[w.k] = (t[w.k] || 0) + 1; if (t[w.k] === 3) x.tip = w.k;
+    }
+    if (x.kind === 'discard') x.after = room.fed?.[round + ':' + turn];
+    room.coach.push(x);
+  });
+  push(room);
+}
+function queueJob(job) {
+  cjobs.set(job.id, job);
+  if (running) stopCoach(running.id);
+  for (const q of cqueue.splice(0)) { cjobs.delete(q.id); q.done(null); } // an older job that never started is dropped
+  cqueue.push(job); nextCoach();
+}
+// After the move: studies what could not be prepared (the whole turn with what was laid down).
+function coachMove(room, seat, v, a, extra) {
+  if (!COACH || room.seats[seat]?.auto) return;
+  const id = ++cid, round = room.game.round, turn = room.game.turns;
+  queueJob({ id, room, seat, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, rs) });
+}
+// While a person is on turn: study every choice they could make, so the verdict is ready the moment they choose.
+const preKey = (g, s) => `${g.round}:${g.turns}:${g.phase}:${g.pile.length}:${g.hands[s].slice().sort((x, y) => x - y).join(',')}`;
+function coachPreStart(room) {
+  const g = room.game; if (!COACH || !g || (g.phase !== 'draw' && g.phase !== 'play')) return;
+  const seat = g.turn, s = room.seats[seat]; if (!s?.pid || s.auto) return;
+  const key = preKey(g, seat); if (room._pre?.key === key) return;
+  const id = ++cid, v = JSON.parse(JSON.stringify(E.view(g, seat)));
+  const pre = room._pre = { id, key, seat, v, result: undefined, onDone: null };
+  queueJob({ id, room, seat, msg: { id, type: 'pre', v, budget: 180000 }, done: r => { pre.result = r || null; pre.onDone?.(); } });
+}
+// The person chose: stop the study and judge exactly that choice. Falls back to studying afterwards if there was no time.
+function coachChoice(room, seat, key, before, a, extra) {
+  const pre = room._pre, g = room.game, round = g.round, turn = g.turns;
+  const fallback = () => coachMove(room, seat, before, a, extra);
+  if (!COACH || !pre || pre.key !== key || pre.seat !== seat) return fallback();
+  room._pre = null;
+  const finish = () => {
+    const x = pre.result ? coachPick(pre.v, pre.result, a) : null;
+    if (x) addCoach(room, seat, round, turn, pre.id, [x]);
+    if (!x && (a.type !== 'discard' || !pre.result || pre.result.k < 25)) return fallback();
+    if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true }); // the turn as a whole is judged afterwards
+  };
+  if (pre.result !== undefined) finish(); else { pre.onDone = finish; stopCoach(pre.id); }
+}
+if (COACH) spawnCoach();
+// The next player took the pile right after a person's throw: keep it with that throw (the coach mentions it).
+function noteTaken(room, taker, turn, n) {
+  const g = room.game, from = (taker + 3) & 3; if (!room.seats[from]?.pid) return;
+  const key = g.round + ':' + turn; (room.fed ||= {})[key] = { n, who: taker };
+  const x = (room.coach || []).find(e => e.seat === from && e.round === g.round && e.turn === turn && e.kind === 'discard');
+  if (x) { x.after = room.fed[key]; }
+}
+function coachTurn(room) { // the player is on turn again: wrap up the study of their last move
+  const g = room.game; if (running && !running.msg.type && running.room === room && g && g.turn === running.seat && g.phase === 'draw') stopCoach(running.id);
+}
+const ask = (v, level, memory) => new Promise(r => { const id = ++wid; jobs.set(id, r); worker.postMessage({ id, v, level, memory, budget: BUDGET }); setTimeout(() => { if (jobs.delete(id)) r({}); }, 15000); });
+const VER = crypto.createHash('md5').update(['app.js', 'engine.js', 'style.css', 'art.js', 'sound.js', 'index.html'].map(f => fs.readFileSync(path.join(PUB, f))).join('')).digest('hex').slice(0, 8);
+// "very hard" is the hard player with a perfect memory; every other level remembers like a very good person.
+// (Older tables that chose a perfect memory separately count as very hard.)
+const levelOf = room => (room.level === 'expert' || (room.memory === 'perfect' && (room.level || 'hard') === 'hard') ? ['hard', 'perfect'] : [room.level || 'hard', 'human']);
+const isBot = s => !s.pid || s.auto;
+async function runBots(room) {
+  const g = room.game; if (!g || room._busy || (g.phase !== 'draw' && g.phase !== 'play')) return;
+  const seat = g.turn; if (!isBot(room.seats[seat])) return;
+  room._busy = true;
+  try {
+    const pace = PACE && (room._lastSeat === seat ? SAME : PACE) + (room._extra || 0), t0 = Date.now(), lg = g.log; // a replayed round gets a new log
+    const { a, why } = await ask(JSON.parse(JSON.stringify(E.view(g, seat))), ...levelOf(room));
+    await new Promise(r => setTimeout(r, Math.max(0, pace - (Date.now() - t0))));
+    if (room.game !== g || g.log !== lg || g.turn !== seat || !isBot(room.seats[seat])) return;
+    const pileBefore = g.pile.length, turnBefore = g.turns;
+    if (a?.type === 'take' && tryAct(g, seat, a)) { noteTaken(room, seat, turnBefore, pileBefore); }
+    else if (!tryAct(g, seat, a) && !tryAct(g, seat, safe(() => decide(E.view(g, seat))))) {
+      console.error('bot fallback', JSON.stringify(a));
+      if (g.phase === 'draw') E.draw(g, seat); else g.hands[seat].some(c => tryAct(g, seat, { type: 'discard', card: c }));
+    }
+    if (why?.length) { if (room.thRound !== g.round) { room.th = []; room.thRound = g.round; } for (const w of why) room.th.push({ seat, turn: g.turns, ...w }); if (room.th.length > 120) room.th.shift(); }
+    room._lastSeat = seat; room._extra = PACE && a?.ops ? a.ops.length * 800 : 0; // let the phones finish animating
+    push(room);
+  } catch (e) { console.error(e); }
+  finally { room._busy = false; }
+  setImmediate(() => runBots(room));
+}
+const safe = f => { try { return f(); } catch { return null; } };
+function tryAct(g, seat, a) { if (!a) return false; try { E.act(g, seat, a); return true; } catch (e) { if (!e.rule) console.error(e); return false; } }
+
+// ---- rooms ----
+const BOTS = ['רובי', 'זיגי', 'פיקסל', 'ג׳וקי'];
+const code = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789'; let c; do c = Array.from(crypto.randomBytes(5), b => A[b % A.length]).join(''); while (rooms[c]); return c; };
+const clients = new Set();
+const online = (room, pid) => [...clients].some(c => c.room === room && c.pid === pid);
+const seatOf = (room, pid) => room.seats.findIndex(s => s.pid === pid);
+function payload(room, c) {
+  const seat = seatOf(room, c.pid), g = room.game;
+  const seats = room.seats.map((s, i) => ({ name: s.pid ? s.name : BOTS[i], bot: !s.pid, auto: !!s.auto, online: s.pid ? online(room, s.pid) : true }));
+  let game = null;
+  if (g) {
+    const v = E.view(g, seat < 0 ? 0 : seat), top = g.pile.length ? g.pile[g.pile.length - 1] : -1;
+    game = { ...v, seat, hand: seat < 0 ? [] : v.hand, justDrawn: seat === g.turn ? g.justDrawn : [], pile: undefined, known: undefined, passed: undefined, discards: undefined,
+      log: g.log.slice(-40), pileTop: top, pileCards: g.pile, pileCount: g.pile.length, pileWild: E.countWild(g.pile), logN: room.logN || 0 };
+  }
+  const ended = g && (g.phase === 'roundEnd' || g.phase === 'gameOver');
+  return { t: 'state', ver: VER, level: levelOf(room)[0] === 'hard' && levelOf(room)[1] === 'perfect' ? 'expert' : room.level || 'hard', memory: room.memory || 'human', helpers: room.helpers !== false, coach: (room.coach || []).filter(x => x.round === g?.round && (ended || x.seat === seat)), thoughts: ended ? room.th : undefined, // revealed only after the round
+    code: room.code, seat, seats, game };
+}
+const send = (c, m) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); };
+// Keep every finished round (moves + result) so we can later study how the game went.
+function archive(room) {
+  const g = room.game; if (!g || (g.phase !== 'roundEnd' && g.phase !== 'gameOver')) return;
+  const key = g.round + ':' + (g.log[0]?.n ?? 0); if (room.arch === key) return; room.arch = key; // saved with the room, so a restart does not archive the same round again
+  const rec = { at: new Date().toISOString(), code: room.code, seats: room.seats.map(s => (s.pid ? s.name : null)), level: room.level || 'hard', memory: room.memory || 'human', round: g.round, scores: g.scores, result: g.result, log: g.log,
+    starter: g.starter, deal: g.deal, reshuffled: g.reshuffled, scoresBefore: g.scores.map((x, i) => x - (g.result?.teams[i].total || 0)) };
+  fs.appendFile(path.join(DATA, 'archive.jsonl'), JSON.stringify(rec) + '\n', e => e && console.error(e));
+}
+function push(room) { archive(room); coachTurn(room); coachPreStart(room); room.last = Date.now(); for (const c of clients) if (c.room === room) send(c, payload(room, c)); save(); }
+const clean = s => String(s || '').replace(/[<>&"]/g, '').trim().slice(0, 14) || 'אורח';
+
+function handle(c, m) {
+  if (m.t === 'hello') { c.pid = String(m.pid || '').slice(0, 40); c.name = clean(m.name); if (!c.pid) return;
+    if (m.code) { const r = rooms[String(m.code).toLowerCase()]; if (!r) return send(c, { t: 'err', m: 'המשחק לא נמצא', gone: true }); c.room = r; push(r); runBots(r); } return; }
+  if (!c.pid) return;
+  if (m.t === 'create') {
+    if (Object.keys(rooms).length > 500) return send(c, { t: 'err', m: 'יותר מדי משחקים פתוחים' });
+    const r = { code: code(), seats: [{}, {}, {}, {}], game: null, last: Date.now() };
+    c.name = clean(m.name); r.seats[0] = { pid: c.pid, name: c.name }; rooms[r.code] = r; c.room = r; return push(r);
+  }
+  const room = c.room; if (!room) return;
+  const seat = seatOf(room, c.pid), g = room.game;
+  switch (m.t) {
+    case 'log': if (g && room.helpers !== false) send(c, { t: 'log', round: g.round, log: g.log.filter(e => e.t !== 'draw') }); return;
+    case 'leave': c.room = null; push(room); return;
+    case 'sit': {
+      const i = m.seat | 0; if (i < 0 || i > 3 || room.seats[i].pid) return send(c, { t: 'err', m: 'המקום תפוס' });
+      if (seat >= 0) { if (g) return; room.seats[seat] = {}; }
+      c.name = clean(m.name || c.name); room.seats[i] = { pid: c.pid, name: c.name }; break;
+    }
+    case 'rename': { if (seat < 0) return; c.name = clean(m.name); room.seats[seat].name = c.name; break; }
+    case 'claim': { // same person from another browser: take back a seat nobody is connected to
+      const i = m.seat | 0, s = room.seats[i]; if (seat >= 0 || !s?.pid) return;
+      if (online(room, s.pid)) return send(c, { t: 'err', m: 'השחקן הזה מחובר עכשיו' });
+      c.name = clean(m.name || s.name); room.seats[i] = { pid: c.pid, name: c.name }; break;
+    }
+    case 'start': if (seat < 0 || g) return; room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; break;
+    case 'helpers': if (seat < 0) return; room.helpers = !!m.on; break;
+    case 'memory': if (seat < 0 || !['human', 'perfect'].includes(m.memory)) return; room.memory = m.memory; break;
+    case 'level': if (seat < 0 || !['easy', 'medium', 'hard', 'expert'].includes(m.level)) return; room.level = m.level; delete room.memory; break;
+    case 'next': if (seat < 0 || g?.phase !== 'roundEnd') return; E.startRound(g); break;
+    case 'restart': if (seat < 0 || !g) return; try { E.restartRound(g); } catch (e) { if (!e.rule) throw e; return send(c, { t: 'err', m: e.message }); } room.th = []; room.thRound = g.round; break;
+    case 'newGame': if (seat < 0 || g?.phase !== 'gameOver') return; room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; break;
+    case 'auto': { // let the computer play for someone who is away (or come back)
+      const i = m.seat | 0, s = room.seats[i]; if (seat < 0 || !s?.pid) return;
+      if (m.on && i !== seat && online(room, s.pid)) return send(c, { t: 'err', m: 'השחקן מחובר' });
+      if (!m.on && i !== seat) return;
+      s.auto = !!m.on; break;
+    }
+    case 'act': {
+      if (seat < 0 || !g) return;
+      const before = m.a && (m.a.type === 'discard' || m.a.type === 'draw' || m.a.type === 'take') ? JSON.parse(JSON.stringify(E.view(g, seat))) : null;
+      const tk = g.round + ':' + g.turns + ':' + seat; // this player's turn, to judge it as a whole at the throw
+      if (g.phase === 'play' && room.tstart?.key !== tk) room.tstart = { key: tk, v: JSON.parse(JSON.stringify(E.view(g, seat))), acts: [] };
+      const pileBefore = g.pile.length, turnBefore = g.turns, keyBefore = preKey(g, seat);
+      try {
+        E.act(g, seat, m.a || {});
+        if (m.a?.type === 'take') noteTaken(room, seat, turnBefore, pileBefore);
+        if (m.a?.type === 'meld' && room.tstart?.key === tk) room.tstart.acts.push(m.a);
+        if ((m.a?.type === 'draw' || m.a?.type === 'take') && g.phase === 'play') room.tstart = { key: tk, v: JSON.parse(JSON.stringify(E.view(g, seat))), acts: [] };
+        if (before) coachChoice(room, seat, keyBefore, before, m.a, m.a.type === 'discard' && room.tstart?.key === tk ? { start: room.tstart.v, acts: room.tstart.acts } : null);
+      } catch (e) { if (!e.rule) { console.error(e); return; } return send(c, { t: 'err', m: e.message }); }
+      break;
+    }
+    default: return;
+  }
+  push(room); runBots(room);
+}
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const server = http.createServer((q, s) => {
+  let u; try { u = decodeURIComponent(q.url.split('?')[0]); } catch { s.writeHead(400); return s.end(); }
+  if (u === '/health') return s.end('ok');
+  if (u === '/' || /^\/g\/[a-z0-9]+$/i.test(u)) u = '/index.html';
+  const f = path.join(PUB, path.normalize(u));
+  if (!f.startsWith(PUB + path.sep)) { s.writeHead(403); return s.end(); }
+  fs.readFile(f, (e, d) => { if (e) { s.writeHead(404); return s.end('not found'); } s.writeHead(200, { 'content-type': (TYPES[path.extname(f)] || 'application/octet-stream') + '; charset=utf-8', 'cache-control': 'no-cache' }); s.end(d); });
+});
+const wss = new WebSocketServer({ server, maxPayload: 16384 });
+wss.on('connection', ws => {
+  const c = { ws, pid: null, room: null }; clients.add(c); ws.alive = true;
+  ws.on('pong', () => (ws.alive = true));
+  ws.on('message', d => { let m; try { m = JSON.parse(d); } catch { return; } if (m?.t === 'ping') return send(c, { t: 'pong' }); try { handle(c, m); } catch (e) { console.error(e); } });
+  ws.on('close', () => { clients.delete(c); if (c.room) push(c.room); });
+  ws.on('error', () => {});
+});
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { try { write(); } catch {} process.exit(0); });
+setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 25000);
+server.listen(PORT, '127.0.0.1', () => { console.log('canasta on', PORT); for (const r of Object.values(rooms)) runBots(r); });

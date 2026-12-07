@@ -1,0 +1,765 @@
+// Canasta bot. `decide(v)` is a fast heuristic using only what a seat may see (engine.view).
+// `think(v)` improves on it with Monte-Carlo: deal the unseen cards at random, play out, compare.
+import * as E from './public/engine.js';
+const { RANK, SUIT, VAL, isWild, isThree, isBlack3, isRed3 } = E;
+
+export const DEFAULTS = {
+  pileCard: 34, keepPairs: 0, seqStart: 3, openWilds: 4, minHand: 2, dumpAll: 0, holdNew: 1, smallPile: 0, freezeBig: 0, freezeHand: 9, partnerThrown: 0, outAny: 1, outLead: -9999, wildKeep: 110, pairKeep: 42,
+  tripleKeep: 34, setKeep: 30, seqKeep: 1, freeze: 1, cleanWait: 1, minTake: 1,
+};
+
+function prep(v) {
+  const team = v.seat & 1, nat = Array.from({ length: 15 }, () => []), wilds = [], b3 = [];
+  for (const c of v.hand) isWild(c) ? wilds.push(c) : isThree(c) ? b3.push(c) : nat[RANK[c]].push(c);
+  wilds.sort((a, b) => VAL[a] - VAL[b]);
+  const mine = v.melds[team], opp = v.melds[1 - team], sets = {}, seqs = [];
+  for (const m of mine) m.type === 'set' ? (sets[m.rank] = m) : seqs.push(m);
+  return { team, nat, wilds, b3, mine, opp, sets, seqs, opened: mine.length > 0, can: E.hasCanasta(mine), oppCan: E.hasCanasta(opp) };
+}
+function unseen(v) {
+  const left = new Int8Array(108).fill(1);
+  const mark = cs => { for (const c of cs) left[c] = 0; };
+  mark(v.hand); mark(v.pile); for (const t of v.melds) for (const m of t) mark(m.cards);
+  for (const t of v.red3) mark(t); for (const k of v.known) mark(k);
+  const rk = new Int8Array(15), sc = new Int8Array(60); let pool = 0;
+  for (let c = v.deck || 108; c < 108; c++) left[c] = 0; // jokers that are not in this deck
+  for (let c = 0; c < 108; c++) if (left[c]) { pool++; rk[RANK[c]]++; if (SUIT[c] >= 0) sc[SUIT[c] * 15 + RANK[c]]++; }
+  return { left, rk, sc, pool };
+}
+// P(at least k successes) when drawing n of N cards, K of which are good.
+function atLeast(k, n, K, N) {
+  if (k <= 0) return 1; if (K < k || n < k || N <= 0) return 0;
+  const p = Math.min(1, K / N); let q = 0, t = Math.pow(1 - p, n);
+  if (p >= 1) return 1;
+  for (let i = 0; i < k; i++) { q += t; t *= ((n - i) / (i + 1)) * (p / (1 - p)); }
+  return Math.max(0, 1 - q);
+}
+// Runs of consecutive ranks in one suit in hand: lists of cards, one per rank.
+function runs(cards) {
+  const out = [];
+  for (let s = 0; s < 4; s++) {
+    const by = new Array(16).fill(-1); for (const c of cards) if (SUIT[c] === s && RANK[c] > 3) by[RANK[c]] = c;
+    let cur = [];
+    for (let r = 4; r <= 15; r++) { if (by[r] >= 0) cur.push(by[r]); else { if (cur.length >= 3) out.push(cur); cur = []; } }
+  }
+  return out.sort((a, b) => b.length - a.length);
+}
+function seqEnds(m) { return [RANK[m.cards[0]] - 1, RANK[m.cards[m.cards.length - 1]] + 1]; }
+
+// Work out a set of meld ops. mode: 'normal' | 'dump' (put down as much as possible)
+function buildOps(v, p, P, mode, order = 0) {
+  const hand = new Set(v.hand), ops = [], dump = mode === 'dump';
+  const take = cs => cs.forEach(c => hand.delete(c));
+  const doSeqs = () => {
+    for (const m of p.seqs) {
+      if (m.cards.length >= 7) continue; // closed
+      let [lo, hi] = seqEnds(m), add = [], go = true;
+      while (go && m.cards.length + add.length < 7) {
+        go = false;
+        for (const c of hand) if (SUIT[c] === m.suit && !isThree(c) && !isWild(c) && (RANK[c] === lo || RANK[c] === hi)) {
+          if (RANK[c] === lo) lo--; else hi++;
+          add.push(c); hand.delete(c); go = true; break;
+        }
+      }
+      if (add.length) ops.push({ to: m.id, cards: add });
+    }
+    for (const r of runs([...hand])) {
+      const cs = r.filter(c => hand.has(c)).slice(-7);
+      const hasSame = p.seqs.some(m => m.suit === SUIT[cs[0]] && m.cards.length < 7);
+      if (cs.length < 3 || (!dump && cs.length < P.seqStart + (hasSame ? 2 : 0))) continue;
+      if (!dump && cs.length < 5 && cs.filter(c => p.nat[RANK[c]].length >= 3 || p.sets[RANK[c]]).length >= 2) continue;
+      ops.push({ cards: cs }); take(cs);
+    }
+  };
+  const newSets = {};
+  const doSets = () => {
+    for (let r = 14; r >= 4; r--) {
+      const cs = p.nat[r].filter(c => hand.has(c)); if (!cs.length) continue;
+      const m = p.sets[r];
+      if (m) {
+        let use = cs;
+        // Hold a pair back as "pile currency" unless it finishes a canasta now.
+        if (!dump && P.keepPairs && cs.length === 2 && m.cards.length + 2 !== 7 && m.cards.length + 2 < 7 && v.pile.length + v.stock > 12) use = [];
+        else if (!dump && P.keepPairs && cs.length >= 3 && m.cards.length + cs.length < 7) use = cs.slice(0, cs.length - 2);
+        if (use.length) { ops.push({ to: m.id, cards: use }); take(use); }
+      } else if (cs.length >= 3) {
+        if (!dump && P.holdNew && p.opened && cs.length < 5 && v.hand.length > 6 && v.stock > 18) continue;
+        const use = !dump && P.keepPairs && cs.length >= 5 && cs.length < 7 ? cs.slice(0, cs.length - 2) : cs;
+        ops.push((newSets[r] = { cards: use })); take(use);
+      }
+    }
+  };
+  if (order) { doSets(); doSeqs(); } else { doSeqs(); doSets(); }
+  // Wild cards.
+  const w = p.wilds.filter(c => hand.has(c));
+  const state = [];
+  for (const r in p.sets) { const m = p.sets[r]; let n = 0, k = 0; for (const c of m.cards) isWild(c) ? k++ : n++; let op = ops.find(o => o.to === m.id);
+    if (op) n += op.cards.length; state.push({ id: m.id, op, n, k, r: +r }); }
+  for (const r in newSets) state.push({ op: newSets[r], n: newSets[r].cards.length, k: 0, r: +r });
+  const give = (s, cnt) => { const cs = w.splice(0, cnt); take(cs); if (!s.op) { s.op = { to: s.id, cards: [] }; ops.push(s.op); } s.op.cards.push(...cs); s.k += cnt; };
+  let haveCan = p.can || state.some(s => s.n + s.k >= 7) || ops.some(o => !o.to && o.cards.length >= 7 && !newSets[RANK[o.cards[0]]]);
+  state.sort((a, b) => b.n + b.k - a.n - a.k);
+  for (const s of state) {
+    const miss = 7 - s.n - s.k;
+    if (miss <= 0 || miss > w.length || s.k + miss >= s.n) continue;
+    const clean = s.k === 0, late = v.stock < 18 || Math.min(v.counts[(v.seat + 1) & 3], v.counts[(v.seat + 3) & 3]) <= 4;
+    if (!dump && clean && haveCan && s.n >= 5 && P.cleanWait && !late) continue;
+    give(s, miss); haveCan = true;
+  }
+  if (dump) {
+    for (let r = 14; r >= 4 && w.length; r--) { // pair + wild
+      const cs = p.nat[r].filter(c => hand.has(c));
+      if (cs.length === 2 && !p.sets[r]) { const x = w.splice(0, 1); const op = { cards: [...cs, ...x] }; ops.push(op); take(op.cards); state.push({ op, n: 2, k: 1, r }); }
+    }
+    for (const s of state) { const room = s.n - 1 - s.k; if (room > 0 && w.length && s.k > 0) give(s, Math.min(room, w.length)); }
+    for (const s of state) { const room = s.n - 1 - s.k; if (room > 0 && w.length) give(s, Math.min(room, w.length)); }
+  }
+  return { ops, left: [...hand], haveCan };
+}
+// Can we legally finish the round this turn? Returns the ops (possibly empty) or null.
+export function goOutOps(v, P = DEFAULTS, p = prep(v)) {
+  for (const order of [0, 1]) {
+    const { ops, left, haveCan } = buildOps(v, p, P, 'dump', order);
+    if (!haveCan) continue;
+    if (left.length === 1) { if (valid(v, p, ops)) return ops; }
+    if (left.length === 0) { // must keep one card to throw
+      for (const op of ops) for (const c of op.cards) {
+        const rest = op.cards.filter(x => x !== c), o2 = ops.map(o => (o === op ? { ...o, cards: rest } : o)).filter(o => o.cards.length);
+        if (valid(v, p, o2)) return o2;
+      }
+    }
+  }
+  return null;
+}
+// Cheap legality test against the engine's planner.
+function valid(v, p, ops) {
+  const g = { hands: [], melds: v.melds, scores: v.scores, nextMeld: 1000, phase: 'play', turn: v.seat, known: [[], [], [], []], log: [] };
+  g.hands[v.seat] = v.hand.slice(); g.melds = v.melds.slice();
+  if (!ops.length) return p.can;
+  try { E.meld(g, v.seat, ops); return true; } catch (e) { if (e.rule) return false; throw e; }
+}
+export function validTake(v, ops) {
+  const g = { hands: [], melds: v.melds.slice(), scores: v.scores, nextMeld: 1000, phase: 'draw', turn: v.seat, known: [[], [], [], []], log: [], pile: v.pile.slice(), sim: true };
+  g.hands[v.seat] = v.hand.slice();
+  try { E.takePile(g, v.seat, ops); return true; } catch (e) { if (e.rule) return false; throw e; }
+}
+// Smallest reasonable opening that reaches the minimum.
+function opening(v, p, P, base = 0, usedCards = [], rank0 = -1, fullSeq = false) {
+  const min = E.RULES.minMeld(v.scores[p.team]);
+  if (fullSeq) return [];
+  const hand = v.hand.filter(c => !usedCards.includes(c)), ops = []; let val = base; const used = new Set();
+  if (val >= min) return ops;
+  for (const r of runs(hand)) if (r.length >= 7) return [{ cards: r.slice(-7) }];
+  const cand = [];
+  for (const r of runs(hand)) if (r.length >= P.seqStart) { const q = r.slice(-7); cand.push({ cards: q, val: E.sumVal(q), cost: 0 }); }
+  for (let r = 4; r <= 14; r++) { if (r === rank0) continue; const cs = p.nat[r].filter(c => !usedCards.includes(c)); if (cs.length >= 3) cand.push({ cards: cs, val: E.sumVal(cs), cost: cs.length > 3 ? 0 : 1 }); }
+  cand.sort((a, b) => a.cost - b.cost || b.val - a.val);
+  for (const c of cand) {
+    if (val >= min) break;
+    if (c.cards.some(x => used.has(x))) continue;
+    ops.push({ cards: c.cards.slice() }); c.cards.forEach(x => used.add(x)); val += c.val;
+  }
+  if (val < min) {
+    const w = p.wilds.filter(c => !usedCards.includes(c)); let quota = Math.min(P.openWilds, w.length);
+    for (let r = 14; r >= 4 && val < min && quota > 0; r--) {
+      if (r === rank0) continue;
+      const cs = p.nat[r].filter(c => !used.has(c) && !usedCards.includes(c));
+      if (cs.length === 2) { const x = w.shift(); quota--; ops.push({ cards: [...cs, x] }); cs.forEach(c => used.add(c)); val += E.sumVal(cs) + VAL[x]; }
+    }
+    for (const op of ops) while (val < min && quota > 0 && w.length) {
+      const k = E.countWild(op.cards), n = op.cards.length - k;
+      if (RANK[op.cards[0]] !== RANK[op.cards[1]] || k + 1 >= n) break;
+      const x = w.shift(); quota--; op.cards.push(x); val += VAL[x];
+    }
+  }
+  return val >= min ? ops : null;
+}
+// All legal ways (at most two) to take the pile.
+export function takeOps(v, P = DEFAULTS, p = prep(v)) {
+  if (!v.pile.length) return null;
+  const top = v.pile[v.pile.length - 1]; if (isWild(top) || isThree(top)) return null;
+  // Completing a rising canasta from hand.
+  const same = v.hand.filter(c => SUIT[c] === SUIT[top] && !isThree(c) && !isWild(c) && RANK[c] !== RANK[top]);
+  for (const r of runs([...same, top])) if (r.length >= 7 && r.includes(top)) { const i = r.indexOf(top), a = Math.max(0, Math.min(i, r.length - 7)); return [{ cards: r.slice(a, a + 7).filter(c => c !== top) }]; }
+  const r = RANK[top], need = E.pileNeed(v.pile), m = p.nat[r];
+  if (m.length < need) return null;
+  const set = p.sets[r], base = set ? set.cards.length : 0;
+  const use = m.length === need + 1 || base + m.length + 1 >= 7 ? m.slice() : m.slice(0, need);
+  if (p.opened) return [{ cards: use }];
+  const ex = opening(v, p, P, E.sumVal(use) + VAL[top], use, r);
+  if (ex) return [{ cards: use }, ...ex];
+  const ex2 = opening(v, p, P, E.sumVal(m) + VAL[top], m, r);
+  if (ex2) return [{ cards: m.slice() }, ...ex2];
+  // Put wilds on the pair itself.
+  const w = p.wilds.slice(); const cards = m.slice(); let val = E.sumVal(m) + VAL[top];
+  const min = E.RULES.minMeld(v.scores[p.team]);
+  while (val < min && w.length && E.countWild(cards) + 1 < m.length + 1) { const x = w.pop(); cards.push(x); val += VAL[x]; }
+  return val >= min ? [{ cards }] : null;
+}
+// Chance that the next player can take the pile if we throw card c.
+function takeRisk(v, p, u, c) {
+  if (isWild(c) || isBlack3(c)) return 0;
+  const o = (v.seat + 1) & 3, r = RANK[c], need = 2 + E.countWild(v.pile);
+  let kn = 0; for (const x of v.known[o]) if (RANK[x] === r) kn++;
+  const hidden = v.counts[o] - v.known[o].length;
+  let pr = atLeast(need - kn, hidden, u.rk[r], Math.max(1, u.pool));
+  if (kn < need) { // they recently threw this rank, so a pair is unlikely
+    const d = v.discards[o], i = d.lastIndexOf(r); if (i >= 0) pr *= d.length - i < 6 ? 0.25 : 0.55;
+  }
+  if (!p.opp.length) { const m = E.RULES.minMeld(v.scores[1 - p.team]); pr *= m === 50 ? 0.7 : m === 90 ? 0.45 : 0.3; }
+  return pr;
+}
+export function discardScores(v, P = DEFAULTS, p = prep(v), u = unseen(v)) {
+  const oppMin = Math.min(v.counts[(v.seat + 1) & 3], v.counts[(v.seat + 3) & 3]);
+  const danger = p.oppCan && oppMin <= 3; // somebody may go out: shed points
+  const pileVal = 20 + v.pile.length * P.pileCard + E.countWild(v.pile) * 60 + (p.oppCan ? 0 : 40);
+  const out = [], done = new Set();
+  for (const c of v.hand) {
+    const key = isWild(c) ? 'w' + RANK[c] : isThree(c) ? 'b' : RANK[c] * 4 + SUIT[c];
+    if (done.has(key)) continue; done.add(key);
+    let keep;
+    if (isWild(c)) {
+      keep = P.wildKeep + VAL[c] - (danger ? 60 : 0);
+      if (!P.freeze) keep += 1000;
+      if (P.freezeBig && v.pile.length >= P.freezeBig && RANK[c] === 2 && !E.countWild(v.pile) && Math.max(v.counts[(v.seat + 1) & 3], v.counts[(v.seat + 3) & 3]) >= P.freezeHand) keep -= 70;
+    } else if (isBlack3(c)) keep = 6 + Math.min(30, v.pile.length * 2); // save blocks for a fat pile
+    else {
+      const r = RANK[c], n = p.nat[r].length, s = p.sets[r];
+      const rest = u.rk[r]; // copies we might still meet
+      keep = n === 1 ? 2 + rest * 1.2 : n === 2 ? P.pairKeep + rest : P.tripleKeep + (n === 3 ? 6 : 0);
+      if (s) keep += s.cards.length >= 7 ? 4 : P.setKeep + s.cards.length * 4;
+      // sequence potential
+      const su = SUIT[c]; let best = 0;
+      for (let a = Math.max(4, r - 6); a <= Math.min(8, r); a++) {
+        let have = 0, dead = false;
+        for (let k = a; k < a + 7; k++) {
+          let h = false; for (const x of v.hand) if (SUIT[x] === su && RANK[x] === k) { h = true; break; }
+          if (h) have++; else if (!u.sc[su * 15 + k]) { dead = true; break; }
+        }
+        if (!dead && have > best) best = have;
+      }
+      let sk = best >= 6 ? 160 : best === 5 ? 90 : best === 4 ? 40 : best === 3 ? 14 : 0;
+      if (n >= 2 && p.nat[r].some(x => x !== c && SUIT[x] === su)) sk = 0; // duplicate copy
+      for (const m of p.seqs) if (m.suit === su && m.cards.length < 7) {
+        const [lo, hi] = seqEnds(m);
+        const gap = r < lo ? lo - r : r > hi ? r - hi : -1;
+        if (gap === 0 || r === lo || r === hi) sk = Math.max(sk, 120);
+        else if (gap === 1) sk = Math.max(sk, 60); else if (gap === 2) sk = Math.max(sk, 30);
+      }
+      keep += sk * P.seqKeep;
+      if (danger) keep = keep * 0.4 - VAL[c] * 2;
+      else keep -= VAL[c] * 0.3;
+    }
+    if (P.partnerThrown && !isThree(c) && !isWild(c) && v.discards[(v.seat + 2) & 3].includes(RANK[c])) keep += P.partnerThrown;
+    const risk = takeRisk(v, p, u, c);
+    out.push({ card: c, score: keep + risk * pileVal, risk });
+  }
+  return out.sort((a, b) => a.score - b.score);
+}
+function bestDiscard(v, P, p) {
+  const l = discardScores(v, P, p);
+  return { type: 'discard', card: l[0].card };
+}
+function wantOut(v, p, P) {
+  if (P.outAny || !p.oppCan) return true;
+  // Keep building only while ahead of nobody and nobody is close to finishing.
+  const worth = ms => ms.reduce((s, m) => s + E.meldBonus(m) + E.sumVal(m.cards), 0);
+  const oppMin = Math.min(v.counts[(v.seat + 1) & 3], v.counts[(v.seat + 3) & 3]);
+  return oppMin <= 4 || worth(p.mine) - worth(p.opp) > P.outLead;
+}
+function completes(v, p, t) { const r = RANK[v.pile[v.pile.length - 1]], s = p.sets[r], b = s ? s.cards.length : 0; return b < 7 && b + t[0].cards.length + 1 >= 7; }
+export function decide(v, P = DEFAULTS) {
+  const p = prep(v);
+  if (v.phase === 'draw') {
+    const t = takeOps(v, P, p);
+    if (t && validTake(v, t) && v.pile.length >= P.minTake && !(v.pile.length <= P.smallPile && !completes(v, p, t))) return { type: 'take', ops: t };
+    return { type: 'draw' };
+  }
+  const out = p.can || v.hand.length > 6 ? goOutOps(v, P, p) : null;
+  if (out && wantOut(v, p, P)) {
+    if (out.length) return { type: 'meld', ops: out };
+    return { type: 'discard', card: v.hand[0] };
+  }
+  const m = meldAction(v, P, p); if (m) return m;
+  return bestDiscard(v, P, p);
+}
+export function meldAction(v, P = DEFAULTS, p = prep(v), mode = 'normal') {
+  let ops;
+  if (!p.opened) { ops = opening(v, p, P); if (!ops || !ops.length) return null; }
+  else {
+    const o1 = (v.seat + 1) & 3, o2 = (v.seat + 3) & 3;
+    const panic = p.oppCan && Math.min(v.counts[o1], v.counts[o2]) <= 2 && p.can;
+    ops = buildOps(v, p, P, panic || P.dumpAll ? 'dump' : mode).ops;
+  }
+  // Never strip the hand bare unless going out.
+  while (ops.length) {
+    const n = ops.reduce((s, o) => s + o.cards.length, 0);
+    const makes = ops.some(o => { const m = o.to != null && p.mine.find(x => x.id === o.to); const b = m ? m.cards.length : 0; return b < 7 && b + o.cards.length >= 7; });
+    const floor = makes ? (p.can ? 1 : 1) : P.minHand;
+    if (v.hand.length - n >= floor && valid(v, p, ops)) return { type: 'meld', ops };
+    if (!p.opened) return null;
+    ops = ops.slice(); ops.sort((a, b) => score(b) - score(a)); ops.pop();
+  }
+  return null;
+  function score(o) { const m = o.to != null && p.mine.find(x => x.id === o.to); return (m ? m.cards.length : 0) + o.cards.length; }
+}
+
+// ---------- Monte-Carlo layer ----------
+function sample(v) { // a full game state consistent with what this seat knows
+  const u = unseen(v), reds = [], cards = [];
+  for (let c = 0; c < 108; c++) if (u.left[c]) (isRed3(c) ? reds : cards).push(c);
+  E.shuffle(cards);
+  const hands = v.known.map(k => k.slice()); hands[v.seat] = v.hand.slice();
+  for (let s = 0; s < 4; s++) if (s !== v.seat) while (hands[s].length < v.counts[s]) hands[s].push(cards.pop());
+  // Soft inference: a seat that declined rank r (or threw it lately) rarely holds a pair of it.
+  for (let s = 0; s < 4; s++) if (s !== v.seat) {
+    const avoid = new Map();
+    for (const q of v.passed[s]) if (q.open && v.turns - q.turn < 24) avoid.set(q.r, q.need);
+    const d = v.discards[s]; for (let i = Math.max(0, d.length - 4); i < d.length; i++) if (d[i] > 3 && !avoid.has(d[i])) avoid.set(d[i], 2);
+    for (const [r, need] of avoid) {
+      let n = 0;
+      for (let i = 0; i < hands[s].length; i++) if (RANK[hands[s][i]] === r && ++n >= need && i >= v.known[s].length && Math.random() < 0.8) {
+        for (let t = 0; t < 8 && cards.length; t++) { const j = Math.floor(Math.random() * cards.length);
+          if (RANK[cards[j]] !== r) { const x = cards[j]; cards[j] = hands[s][i]; hands[s][i] = x; n--; break; } }
+      }
+    }
+  }
+  const stock = E.shuffle(cards.concat(reds));
+  return { sim: true, scores: v.scores, round: v.round, starter: v.starter, turn: v.seat, stock, pile: v.pile.slice(), hands,
+    melds: v.melds.slice(), red3: v.red3.map(x => x.slice()), known: v.known.map(x => x.slice()), discards: v.discards.map(x => x.slice()),
+    passed: v.passed.map(x => x.slice()), nextMeld: 5000, turns: v.turns, phase: v.phase, reshuffles: v.reshuffles, deck: v.deck, history: [], log: [], justDrawn: [], result: null, winner: null };
+}
+const clone = g => ({ ...g, stock: g.stock.slice(), pile: g.pile.slice(), hands: g.hands.map(x => x.slice()), melds: g.melds.slice(), red3: g.red3.map(x => x.slice()),
+  known: g.known.map(x => x.slice()), discards: g.discards.map(x => x.slice()), passed: g.passed.map(x => x.slice()), history: [] });
+function value(g, team) {
+  const [a, b] = [g.scores[team], g.scores[1 - team]]; let d = a - b;
+  // Winning or losing the whole game matters more than the margin.
+  if (g.phase === 'gameOver') d += g.winner === team ? 1500 : -1500;
+  return d;
+}
+function rollout(g, seat, first, P) {
+  const team = seat & 1; let a = first, guard = 0;
+  while (true) {
+    if (a) { E.act(g, g.turn, a); a = null; }
+    if (g.phase === 'roundEnd' || g.phase === 'gameOver') return value(g, team);
+    if (++guard > 900) return 0;
+    a = decide(E.view(g, g.turn), P);
+  }
+}
+// Pick the best candidate. Candidate 0 is the heuristic choice; we leave it only on real evidence (paired deals).
+export const STATS = { calls: 0, samples: 0, changed: 0 };
+export const CFG = { z: 0.7, samples: 0, topD: 6, off: '' };
+let WHY = null, CTX = '';
+function compare(v, cands, budget, P) {
+  const n = cands.length; if (n === 1) return 0;
+  const sum = new Float64Array(n), sq = new Float64Array(n); let alive = []; for (let i = 1; i < n; i++) alive.push(i);
+  const run = (base, i) => {
+    const g = clone(base);
+    try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); return rollout(g, v.seat, acts[acts.length - 1], P); }
+    catch (e) { if (!e.rule) throw e; return -5000; }
+  };
+  const end = Date.now() + budget; let k = 0;
+  while (CFG.samples ? k < CFG.samples : Date.now() < end && k < 2000) {
+    const base = sample(v), x0 = run(base, 0); k++;
+    for (const i of alive) { const d = run(base, i) - x0; sum[i] += d; sq[i] += d * d; }
+    if (k >= 30 && k % 15 === 0) {
+      const z = i => sum[i] / Math.sqrt(Math.max(1, sq[i] - sum[i] * sum[i] / k));
+      const best = Math.max(0, ...alive.map(i => sum[i] / k));
+      alive = alive.filter(i => z(i) > -1.5 && sum[i] / k > best - 2.5 * Math.sqrt(Math.max(1, sq[i] / k)) / Math.sqrt(k));
+      if (!alive.length) break;
+    }
+  }
+  STATS.calls++; STATS.samples += k;
+  let b = 0, bx = 0;
+  if (k >= 24) for (const i of alive) { const m = sum[i] / k, se = Math.sqrt(Math.max(1, sq[i] / k - m * m) / k); if (m - CFG.z * se > bx) { bx = m - CFG.z * se; b = i; } }
+  if (b) STATS.changed++;
+  if (WHY) WHY.push({ ctx: CTX, samples: k, chosen: b, mean: cands.map((c, i) => Math.round(sum[i] / Math.max(1, k))), cands: cands.map(c => c[0]) });
+  return b;
+}
+const sameOps = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// A very good human memory instead of a perfect one. The bot keeps what matters to its own hand,
+// part of the rest, and forgets with time. Decided once per card (seeded), so a forgotten card stays forgotten.
+export const MEM = { rel: 0.9, relHalf: 24, other: 0.35, half: 8, cap: 6, lastThrows: 3, oldThrow: 0.7, passTurns: 8 };
+function coin(salt, a, b) { let x = Math.imul((a + 1) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 7, 0xc2b2ae35) ^ salt; x = Math.imul(x ^ (x >>> 16), 0x7feb352d); x ^= x >>> 15; return (x >>> 0) / 4294967296; }
+export function humanMemory(v, M = MEM) {
+  if (!v.knownT) return v;
+  const salt = (v.salt | 0) ^ Math.imul(v.seat + 1, 0x27d4eb2d), ranks = new Set(), near = new Set();
+  for (const c of v.hand) if (!isWild(c) && !isThree(c)) { ranks.add(RANK[c]); for (let d = -2; d <= 2; d++) near.add(SUIT[c] * 15 + RANK[c] + d); }
+  for (const m of v.melds[v.seat & 1]) if (m.type === 'seq') { const [lo, hi] = seqEnds(m); near.add(m.suit * 15 + lo); near.add(m.suit * 15 + hi); }
+  const rel = c => isWild(c) || ranks.has(RANK[c]) || near.has(SUIT[c] * 15 + RANK[c]);
+  const known = v.known.map((k, o) => {
+    if (o === v.seat) return k;
+    const keep = k.filter(c => { const age = v.turns - (v.knownT[o]?.[c] ?? v.turns); const r = rel(c), p = (r ? M.rel : M.other) * Math.pow(0.5, Math.max(0, age) / (r ? M.relHalf : M.half)); return coin(salt, c, o) < p; });
+    return keep.sort((a, b) => rel(b) - rel(a)).slice(0, M.cap);
+  });
+  const discards = v.discards.map((d, o) => d.map((r, i) => (o === v.seat || i >= d.length - M.lastThrows || (ranks.has(r) && coin(salt, 200 + i, o) < M.oldThrow) ? r : 0)));
+  const passed = v.passed.map(q => q.filter(x => v.turns - x.turn <= M.passTurns));
+  return { ...v, known, discards, passed };
+}
+export function thinkWhy(v, budget, level = 'hard', memory = 'human') {
+  if (memory !== 'perfect') v = humanMemory(v);
+  WHY = [];
+  try {
+    // easy: weak parameters. medium: the plain heuristic. hard: full Monte-Carlo.
+    const a = level === 'easy' ? decide(v, EASY) : level === 'medium' ? decide(v) : think(v, budget);
+    let why = [];
+    try { why = explain(v, a, WHY); } catch (e) { console.error('explain', e); }
+    return { a, why };
+  } finally { WHY = null; }
+}
+export const EASY = { ...DEFAULTS, openWilds: 1, pileCard: 0, keepPairs: 1, seqKeep: 0.3, minTake: 3 };
+export function think(v, budget = 600, P = DEFAULTS) {
+  const p = prep(v);
+  if (v.phase === 'draw') {
+    const t = takeOps(v, P, p);
+    if (!t || !validTake(v, t)) return { type: 'draw' };
+    if (CFG.off.includes('t')) return { type: 'take', ops: t };
+    const cands = [[{ type: 'take', ops: t }], [{ type: 'draw' }]];
+    CTX = 'draw'; return cands[compare(v, cands, budget, P)][0];
+  }
+  if (v.hand.length === 1) return { type: 'discard', card: v.hand[0] };
+  const cands = [], add = m => { if (m && !cands.some(c => c[0].type === 'meld' && sameOps(c[0].ops, m.ops))) cands.push([m]); };
+  const out = goOutOps(v, P, p); if (out && out.length) add({ type: 'meld', ops: out }); 
+  if (out && !out.length) cands.push([{ type: 'discard', card: v.hand[0] }]);
+  add(meldAction(v, P, p));
+  if (p.opened) {
+    add(meldAction(v, { ...P, keepPairs: 0 }, p));
+    add(meldAction(v, { ...P, minHand: 2 }, p, 'dump'));
+  } else add(meldAction(v, { ...P, openWilds: 0 }, p));
+  const ds = discardScores(v, P, p), canLast = v.hand.length > 1 || p.can;
+  if (cands.length && CFG.off.includes('m')) { if (cands[0][0].type === 'meld') return cands[0][0]; }
+  else if (cands.length) {
+    cands.push([{ type: 'discard', card: ds[0].card }]);
+    CTX = out ? 'meld-out' : 'meld'; const c = cands[compare(v, cands, budget, P)][0];
+    if (c.type === 'meld') return c;
+    if (out && !out.length && c === cands[0][0] && v.hand.length === 1) return c;
+  }
+  if (CFG.off.includes('d')) return { type: 'discard', card: ds[0].card };
+  const dc = ds.slice(0, CFG.topD).map(x => [{ type: 'discard', card: x.card }]);
+  const wild = ds.find(x => isWild(x.card)), b3 = ds.find(x => isBlack3(x.card)); // always consider freezing and blocking
+  for (const x of [wild, b3]) if (x && v.pile.length >= 4 && !dc.some(d => d[0].card === x.card)) dc.push([{ type: 'discard', card: x.card }]);
+  CTX = 'disc'; return dc[compare(v, dc, budget, P)][0];
+}
+// ---------- plain-language reasons ----------
+// Facts only: what the bot saw and what its simulations measured. The phones turn them into sentences.
+function gainOf(r, i) { // how much better option i looked than the best other one
+  let o = -Infinity; r.mean.forEach((m, j) => { if (j !== i) o = Math.max(o, m); });
+  return Math.round(r.mean[i] - o);
+}
+export function explain(v, a, recs = []) {
+  const p = prep(v), u = unseen(v), out = [], o1 = (v.seat + 1) & 3, o2 = (v.seat + 3) & 3, mate = (v.seat + 2) & 3;
+  const rec = c => recs.find(r => r.ctx === c || (c === 'meld' && r.ctx === 'meld-out'));
+  const top = v.pile.length ? v.pile[v.pile.length - 1] : -1;
+  if (v.phase === 'draw') {
+    const r = rec('draw');
+    if (a.type === 'take') {
+      const f = { k: 'take', imp: 30 + v.pile.length * 4, n: v.pile.length, w: E.countWild(v.pile), top, open: !p.opened };
+      if (r) f.gain = gainOf(r, r.chosen);
+      if (f.n >= 4 || f.w || f.open) out.push(f);
+    } else if (r) out.push({ k: 'skip', imp: 20 + v.pile.length * 4, n: v.pile.length, top, gain: -gainOf(r, 0), oppMin: Math.min(v.counts[o1], v.counts[o2]) });
+    return out;
+  }
+  if (a.type === 'meld') {
+    for (const op of a.ops) {
+      const m = op.to != null ? p.mine.find(x => x.id === op.to) : null, before = m ? m.cards.length : 0, cards = m ? [...m.cards, ...op.cards] : op.cards;
+      const k = E.classify(cards); if (!k || before >= 7 || cards.length < 7) continue;
+      const w = E.countWild(cards);
+      const f = { k: 'canasta', kind: k.type === 'seq' ? 'seq' : w ? 'dirty' : 'clean', cards: cards.slice().sort((x, y) => RANK[x] - RANK[y]), w, imp: k.type === 'seq' ? 95 : 55 };
+      if (f.kind === 'dirty') { f.left = u.rk[k.rank]; f.need = 7 - (cards.length - w); f.oppMin = Math.min(v.counts[o1], v.counts[o2]); }
+      out.push(f);
+    }
+    if (!p.opened) out.push({ k: 'open', imp: 25, val: a.ops.reduce((s, op) => s + E.sumVal(op.cards), 0), min: E.RULES.minMeld(v.scores[p.team]) });
+    const r = rec('meld');
+    if (r && r.ctx === 'meld-out') { /* going out comes with the last throw */ }
+    return out;
+  }
+  if (a.type === 'discard') {
+    const r = rec('meld');
+    if (r && r.ctx === 'meld-out' && v.hand.length > 1 && r.cands[r.chosen] && r.cands[r.chosen].type === 'discard' && r.chosen !== 0)
+      out.push({ k: 'stay', imp: 80, gain: gainOf(r, r.chosen), mate: v.counts[mate] });
+    else if (r && r.chosen === r.cands.length - 1) { // kept cards in hand on purpose
+      const held = r.cands.find(c => c.type === 'meld');
+      const gn = gainOf(r, r.chosen);
+      if (held && gn >= 60) out.push({ k: 'hold', imp: 35 + Math.min(gn, 400) / 10, cards: held.ops.flatMap(o => o.cards).slice(0, 6), gain: gn });
+    }
+    const c = a.card;
+    if (v.hand.length === 1) {
+      out.push({ k: 'out', imp: 100, oppCan: p.oppCan, opp: v.counts[o1] + v.counts[o2], mate: v.counts[mate], mine: p.mine.filter(m => m.cards.length >= 7).length });
+    } else if (isWild(c)) out.push({ k: 'freeze', imp: 50 + v.pile.length * 2, n: v.pile.length, need: 3 + E.countWild(v.pile), card: c });
+    else if (isBlack3(c) && v.pile.length >= 5) out.push({ k: 'block', imp: 30 + v.pile.length * 2, n: v.pile.length, next: o1 });
+    else if (v.pile.length >= 8 && !isThree(c)) {
+      const risk = Math.round(100 * takeRisk(v, p, u, c));
+      out.push({ k: 'safe', imp: 20 + v.pile.length * 1.5, n: v.pile.length, card: c, risk, next: o1, seen: 8 - u.rk[RANK[c]] - p.nat[RANK[c]].length });
+    }
+  }
+  return out;
+}
+
+// ---------- coach: judge a human move, and say why in terms people use ----------
+// Each candidate is played out to the end of the round many times on the same random deals.
+// Besides the score we count plain events: did the next player take the pile, did we close a canasta,
+// who went out, were we caught without a canasta, how much was left in our hands.
+function canCount(ms) { const c = { clean: 0, dirty: 0, seq: 0 }; for (const m of ms) if (m.cards.length >= 7) c[m.type === 'seq' ? 'seq' : E.countWild(m.cards) ? 'dirty' : 'clean']++; return c; }
+function rolloutStats(g, seat, acts, P) {
+  const team = seat & 1, next = (seat + 1) & 3, before = canCount(g.melds[team]), t0 = g.turns;
+  const st = { took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 };
+  let a = null, guard = 0, nextSeen = false;
+  for (let j = 0; j < acts.length - 1; j++) E.act(g, seat, acts[j]);
+  a = acts[acts.length - 1];
+  while (true) {
+    if (a) {
+      if (!nextSeen && g.turn === next && g.phase === 'draw') { nextSeen = true; if (a.type === 'take') { st.took = 1; st.pile = g.pile.length; } }
+      if (a.type === 'take' && (g.turn & 1) === team) st.weTook++;
+      E.act(g, g.turn, a); a = null;
+    }
+    if (g.phase === 'roundEnd' || g.phase === 'gameOver') {
+      const r = g.result, after = canCount(g.melds[team]);
+      st.clean = after.clean - before.clean; st.dirty = after.dirty - before.dirty; st.seq = after.seq - before.seq;
+      if (r.out >= 0) (r.out & 1) === team ? (st.weOut = 1) : (st.oppOut = 1);
+      st.caught = r.teams[team].canasta ? 0 : 1; st.hand = r.teams[team].hand; st.turns = g.turns - t0;
+      return { x: value(g, team), st };
+    }
+    if (++guard > 900) return { x: 0, st };
+    a = decide(E.view(g, g.turn), P);
+  }
+}
+const cardKey = c => (isWild(c) ? 'w' + RANK[c] : RANK[c] * 4 + SUIT[c]);
+// Which human moves we judge: draw-or-take when the pile could be taken, and every throw (incl. "could have gone out").
+function coachCands(v, a, P, p) {
+  if (v.phase === 'draw') {
+    const t = takeOps(v, P, p), can = t && validTake(v, t);
+    if (a.type === 'take') return { kind: 'draw', cands: [[a], [{ type: 'draw' }]] };
+    if (!can) return null;
+    return { kind: 'draw', cands: [[a], [{ type: 'take', ops: t }]] };
+  }
+  if (a.type !== 'discard' || v.hand.length === 1) return null; // throwing the last card is going out: nothing to judge
+  const seen = new Set([cardKey(a.card)]), cands = [[a]];
+  const ds = discardScores(v, P, p);
+  for (const x of ds) { if (cands.length >= 6) break; const k = cardKey(x.card); if (!seen.has(k)) { seen.add(k); cands.push([{ type: 'discard', card: x.card }]); } }
+  for (const x of ds) if ((isWild(x.card) || isBlack3(x.card)) && !seen.has(cardKey(x.card)) && v.pile.length >= 4) { seen.add(cardKey(x.card)); cands.push([{ type: 'discard', card: x.card }]); }
+  const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]); // they could have gone out
+  return { kind: 'discard', cands };
+}
+// Play every candidate (a list of actions) to the end of the round on the same random deals.
+function runCands(v, cands, budget, P, stopped) {
+  const n = cands.length, sum = new Float64Array(n), sq = new Float64Array(n), stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
+  const end = Date.now() + budget; let k = 0;
+  while ((CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 20 && stopped())) && k < 4000) {
+    const base = sample(v); let x0 = 0; k++;
+    for (let i = 0; i < n; i++) {
+      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: -5000, st: null }; }
+      if (i === 0) x0 = r.x; const d = r.x - x0; sum[i] += d; sq[i] += d * d;
+      if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
+    }
+    if (!CFG.samples && k >= 300 && k % 50 === 0) { // stop early once the verdict is clear either way
+      let b = 0; for (let i = 1; i < n; i++) if (sum[i] > sum[b]) b = i;
+      const m = sum[b] / k, s = Math.sqrt(Math.max(1, sq[b] / k - m * m) / k);
+      if (b ? m > 4 * s + 80 || m < s : false) break;
+    }
+  }
+  if (k < 20) return null;
+  const mean = i => sum[i] / k, se = i => Math.sqrt(Math.max(1, sq[i] / k - mean(i) ** 2) / k);
+  let best = 0; for (let i = 1; i < n; i++) if (mean(i) > mean(best)) best = i;
+  let second = -1; for (let i = 0; i < n; i++) if (i !== best && (second < 0 || mean(i) > mean(second))) second = i;
+  const avg = i => { const s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / k) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
+  const out = { samples: k, mineIdx: 0, mine: { a: cands[0][cands[0].length - 1], acts: cands[0], st: avg(0) } };
+  if (best !== 0) Object.assign(out, { verdict: 'worse', bestIdx: best, gain: Math.round(mean(best)), se: Math.round(se(best)), best: { a: cands[best][cands[best].length - 1], acts: cands[best], st: avg(best) } });
+  else Object.assign(out, { verdict: 'best', bestIdx: second, gain: Math.round(-mean(second)), se: Math.round(se(second)), best: { a: cands[second][cands[second].length - 1], acts: cands[second], st: avg(second) } });
+  return out;
+}
+// A picture of the table at the moment of the decision (for the end-of-round review).
+function snapOf(v, mark) {
+  const meld = m => ({ t: m.type, r: m.type === 'set' ? m.rank : null, s: m.type === 'seq' ? m.suit : null, n: m.cards.length, w: E.countWild(m.cards), lo: m.type === 'seq' ? RANK[m.cards[0]] : null, hi: m.type === 'seq' ? RANK[m.cards[m.cards.length - 1]] : null });
+  const full = ms => ms.map(m => ({ id: m.id, type: m.type, rank: m.rank, suit: m.suit, cards: m.cards.slice() }));
+  return { usFull: full(v.melds[v.seat & 1]), themFull: full(v.melds[1 - (v.seat & 1)]), red3: [v.red3[v.seat & 1].length, v.red3[1 - (v.seat & 1)].length], seat: v.seat, turn: v.turns, hand: v.hand.slice(), us: v.melds[v.seat & 1].map(meld), them: v.melds[1 - (v.seat & 1)].map(meld), top: v.pile.length ? v.pile[v.pile.length - 1] : -1, pile: v.pile.length, counts: v.counts, ...mark };
+}
+// The moves a person makes in one turn, judged as a whole from the start of the turn:
+// what they laid down (or kept) together with the card they threw.
+function planTurn(s, mode, P, keep) {
+  const p = prep(s); let ops = null;
+  if (mode === 'heur') ops = meldAction(s, P, p)?.ops;
+  else if (mode === 'dump') ops = meldAction(s, { ...P, minHand: 1 }, p, 'dump')?.ops;
+  else if (mode === 'close') ops = closeOps(s, p);
+  if ((mode === 'close' || mode === 'dump') && !ops) return null;
+  const g = { sim: true, hands: [], melds: s.melds.slice(), scores: s.scores, nextMeld: 1000, phase: 'play', turn: s.seat, known: [[], [], [], []], log: [] };
+  g.hands[s.seat] = s.hand.slice();
+  if (ops) { try { E.meld(g, s.seat, ops); } catch (e) { if (e.rule) return null; throw e; } }
+  const v2 = { ...s, hand: g.hands[s.seat], melds: g.melds };
+  const card = keep != null && v2.hand.includes(keep) ? keep : discardScores(v2, P)[0]?.card;
+  if (card == null) return null;
+  return [...(ops ? [{ type: 'meld', ops }] : []), { type: 'discard', card }];
+}
+// Laying down what closes one of your own canastas right now (naturals first, then wilds).
+function closeOps(s, p) {
+  for (const m of p.mine) {
+    if (m.cards.length >= 7 || m.cards.length < 4) continue;
+    const miss = 7 - m.cards.length;
+    if (m.type === 'set') {
+      const nat = p.nat[m.rank].slice(0, miss), w = p.wilds.slice(0, miss - nat.length), cards = [...nat, ...w];
+      if (cards.length === miss && E.classify([...m.cards, ...cards])) return [{ to: m.id, cards }];
+    } else {
+      let [lo, hi] = seqEnds(m); const add = []; let go = true;
+      while (go && m.cards.length + add.length < 7) { go = false; for (const c of s.hand) if (!isWild(c) && !isThree(c) && SUIT[c] === m.suit && (RANK[c] === lo || RANK[c] === hi) && !add.includes(c)) { RANK[c] === lo ? lo-- : hi++; add.push(c); go = true; break; } }
+      if (m.cards.length + add.length === 7) return [{ to: m.id, cards: add }];
+    }
+  }
+  return null;
+}
+export function coachEval(v, a, budget = 900, P = DEFAULTS, stopped = () => false, extra = null) {
+  const out = [], p = prep(v);
+  const s = extra?.start, acts = extra?.acts || [];
+  const turnToo = a.type === 'discard' && s && s.hand && v.hand.length > 1;
+  const c = extra?.turnOnly ? null : coachCands(v, a, P, p);
+  if (c && c.cands.length >= 2) {
+    const r = runCands(v, c.cands, turnToo ? budget / 2 : budget, P, stopped);
+    if (r) {
+      Object.assign(r, { kind: c.kind, pile: v.pile.length, next: (v.seat + 1) & 3 });
+      r.why = coachWhy(v, p, r);
+      if (r.why) { r.snap = snapOf(v, { thrown: a.type === 'discard' ? a.card : null, better: r.verdict === 'worse' && r.best.a.type === 'discard' ? r.best.a.card : null }); delete r.mine.acts; delete r.best.acts; out.push(r); }
+    }
+  }
+  if (turnToo) { // the whole turn: what was laid down or kept, plus the throw
+    const ps = prep(s), human = [...acts, a];
+    const oppCan = E.hasCanasta(s.melds[1 - ps.team]), oppMin = Math.min(s.counts[(s.seat + 1) & 3], s.counts[(s.seat + 3) & 3]);
+    const close = closeOps(s, ps), worth = acts.length || close || (oppCan && oppMin <= 4);
+    if (worth) {
+      const seen = new Set([JSON.stringify(human)]), cands = [human];
+      for (const [mode, keep] of [['heur'], ['hold', a.card], ['dump'], ['close', a.card], ['heur', a.card]]) {
+        const t = planTurn(s, mode, P, keep); if (!t) continue; const k = JSON.stringify(t); if (seen.has(k)) continue; seen.add(k); cands.push(t);
+      }
+      if (cands.length >= 2) {
+        const r = runCands(s, cands, budget / 2, P, stopped);
+        if (r) {
+          Object.assign(r, { kind: 'turn', pile: s.pile.length, next: (s.seat + 1) & 3 });
+          r.why = turnWhy(s, ps, r, acts, close);
+          if (r.why) { r.snap = snapOf(s, { thrown: a.card, better: null }); out.push(r); }
+        }
+      }
+    }
+  }
+  return out.length ? out : null; // no concrete reason a person can act on: say nothing
+}
+// Reasons about laying down and keeping, from the start of the turn.
+function turnWhy(s, p, o, acts, close) {
+  const worse = o.verdict === 'worse'; if (!worse) return null;
+  const G = o.best.st, B = o.mine.st, goodActs = o.best.acts, R = [];
+  const melded = acts.flatMap(x => x.ops.flatMap(op => op.cards)), goodMelded = goodActs.filter(x => x.type === 'meld').flatMap(x => x.ops.flatMap(op => op.cards));
+  const cansG = G.clean + G.dirty + G.seq, cansB = B.clean + B.dirty + B.seq;
+  if (close) { // a canasta could have been closed right now and was not
+    const id = close[0].to, m = p.mine.find(x => x.id === id), closedIt = acts.some(x => x.ops.some(op => op.to === id && m.cards.length + op.cards.length >= 7));
+    const worth = (G.clean - B.clean) * 500 + (G.dirty - B.dirty) * 300 + (G.seq - B.seq) * 1500 + (B.caught - G.caught) * 600; // canasta points the closing brought
+    if (!closedIt && goodMelded.some(c => close[0].cards.includes(c)) && worth >= 60)
+      R.push({ w: 90, k: 'missedCanasta', cards: close[0].cards, rank: m.type === 'set' ? m.rank : null, seq: m.type === 'seq', n: m.cards.length, clean: m.type === 'set' && !E.countWild([...m.cards, ...close[0].cards]) });
+  }
+  for (let r = 4; r <= 14; r++) { // laid down a whole pair that was the ticket to the pile
+    const had = p.nat[r].length, gone = melded.filter(c => RANK[c] === r).length;
+    if (had >= 2 && gone >= had - 1 && had - gone < 2 && goodMelded.filter(c => RANK[c] === r).length <= had - 2 && G.weTook - B.weTook >= 0.08) { R.push({ w: 60, k: 'meldedPairAway', rank: r }); break; }
+  }
+  const oppCan = E.hasCanasta(s.melds[1 - p.team]), oppMin = Math.min(s.counts[(s.seat + 1) & 3], s.counts[(s.seat + 3) & 3]);
+  if (!melded.length && goodMelded.length >= 2 && oppCan && oppMin <= 4 && B.hand - G.hand >= 40) R.push({ w: 80, k: 'heldTooMuch', oppMin, pts: Math.round(B.hand - G.hand), cards: goodMelded.slice(0, 6) });
+  if (!R.length) return null;
+  R.sort((a, b) => b.w - a.w);
+  return R.slice(0, 2);
+}
+// ---------- concrete reasons, the kind a player can learn from ----------
+// Each reason is a fact about this table, checked against what the simulations showed.
+function safeWhy(v, p, u, c, next) {
+  if (isBlack3(c)) return { k: 'black3' };
+  if (isWild(c)) return { k: 'freeze', need: 3 + E.countWild(v.pile) };
+  const r = RANK[c];
+  const d = v.discards[next], i = d.lastIndexOf(r); if (i >= 0 && d.length - i <= 3) return { k: 'theyThrew', rank: r };
+  const q = v.passed[next].find(x => x.r === r && v.turns - x.turn <= 8); if (q) return { k: 'theyPassed', rank: r };
+  const seen = 8 - u.rk[r] - p.nat[r].length; if (seen >= 4) return { k: 'seen', rank: r, seen };
+  return null;
+}
+function coachWhy(v, p, o) {
+  const u = unseen(v), next = o.next, worse = o.verdict === 'worse';
+  const good = worse ? o.best : o.mine, bad = worse ? o.mine : o.best, G = good.st, B = bad.st;
+  const R = [];
+  if (o.kind === 'discard') {
+    const bc = bad.a.type === 'discard' ? bad.a.card : null, gc = good.a.type === 'discard' ? good.a.card : null;
+    if (good.a.type === 'meld') { // going out was possible
+      const oppCan = E.hasCanasta(v.melds[1 - p.team]);
+      R.push({ w: 100, k: 'couldOut', oppCan, opp: v.counts[(v.seat + 1) & 3] + v.counts[(v.seat + 3) & 3] });
+    }
+    if (bc != null && !isWild(bc) && !isThree(bc)) {
+      const r = RANK[bc], need = 2 + E.countWild(v.pile), kn = v.known[next].filter(c => RANK[c] === r).length;
+      const feeds = B.took - G.took;
+      if (kn >= need && feeds >= 0.3) R.push({ w: 90, k: 'knownPair', rank: r, n: kn, who: next, pile: v.pile.length + 1, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
+      else if (feeds >= 0.15 && v.pile.length >= 5) {
+        const seen = 8 - u.rk[r] - p.nat[r].length;
+        if (seen <= 4) R.push({ w: 70, k: 'liveRank', rank: r, seen, who: next, pile: v.pile.length, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
+      }
+      const fit = p.sets[r] || p.seqs.some(m => m.cards.length < 7 && m.suit === SUIT[bc] && seqEnds(m).includes(r));
+      const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);
+      if (fit && cans >= 0.1) R.push({ w: 60, k: 'ownFit', card: bc, rank: r, seq: !p.sets[r] });
+      else if (p.nat[r].length === 2 && v.pile.length >= 4 && G.took === G.took) {
+        const takeOurs = cans >= 0.08 || G.weOut - B.weOut >= 0.08;
+        if (takeOurs) R.push({ w: 50, k: 'brokePair', rank: r });
+      }
+    }
+    if (bc != null && isWild(bc) && v.pile.length < 6) R.push({ w: 55, k: 'wastedWild', card: bc, pile: v.pile.length });
+    if (!worse && gc != null) { // a good throw: say what made it safe
+      const sw = safeWhy(v, p, u, gc, next);
+      if (sw && B.took - G.took >= 0.15) R.push({ w: 65, k: 'safeThrow', safe: sw, card: gc, risky: bc, pile: v.pile.length + 1, who: next });
+    }
+  } else { // draw or take
+    const takeGood = good.a.type === 'take', top = v.pile[v.pile.length - 1];
+    const useful = v.pile.filter(c => isWild(c) || p.sets[RANK[c]] || p.nat[RANK[c]].length >= 1).length, wild = E.countWild(v.pile);
+    const oppMin = Math.min(v.counts[(v.seat + 1) & 3], v.counts[(v.seat + 3) & 3]);
+    if (takeGood) R.push({ w: 70, k: 'shouldTake', n: v.pile.length, useful, wild, top });
+    else if (oppMin <= 5 && E.hasCanasta(v.melds[1 - p.team])) R.push({ w: 70, k: 'lateTake', n: v.pile.length, pts: E.sumVal(v.pile), oppMin });
+    else if (v.pile.length >= 3 && useful <= 1) R.push({ w: 50, k: 'junkTake', n: v.pile.length, pts: E.sumVal(v.pile) });
+  }
+  if (!R.length) return null;
+  R.sort((a, b) => b.w - a.w);
+  return R.slice(0, 2);
+}
+
+// ---------- studying the choice while the person is still thinking ----------
+// While a person is on turn, every possible throw (or take-vs-draw) is played out again and again.
+// The moment they choose, the verdict for their choice is ready: no waiting for the next turn.
+export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false) {
+  const p = prep(v); let cands = [], kind;
+  if (v.phase === 'draw') {
+    const t = takeOps(v, P, p); if (!t || !validTake(v, t)) return null;
+    kind = 'draw'; cands = [[{ type: 'take', ops: t }], [{ type: 'draw' }]];
+  } else {
+    if (v.hand.length < 2) return null;
+    kind = 'discard'; const seen = new Set();
+    for (const c of v.hand) { const k = cardKey(c); if (seen.has(k)) continue; seen.add(k); cands.push([{ type: 'discard', card: c }]); }
+    const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]);
+  }
+  const n = cands.length, xs = [], stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
+  const end = Date.now() + budget; let k = 0;
+  while (Date.now() < end && !(k >= 1 && stopped()) && k < 3000) {
+    const base = sample(v), row = new Float64Array(n); k++;
+    for (let i = 0; i < n; i++) {
+      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: -5000, st: null }; }
+      row[i] = r.x; if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
+    }
+    xs.push(...row);
+  }
+  return { kind, cands, n, k, xs, stats };
+}
+// The verdict for what the person actually did, from the study above.
+export function coachPick(v, pre, a, minSamples = 25) {
+  if (!pre || pre.k < minSamples) return null;
+  const { cands, n, k, xs, stats } = pre;
+  const same = c => (c[0].type === a.type && (a.type !== 'discard' || cardKey(c[0].card) === cardKey(a.card)));
+  const me = cands.findIndex(same); if (me < 0) return null;
+  const diff = (i, j) => { let s = 0, q = 0; for (let t = 0; t < k; t++) { const d = xs[t * n + i] - xs[t * n + j]; s += d; q += d * d; } const m = s / k; return { m, se: Math.sqrt(Math.max(1, q / k - m * m) / k) }; };
+  let best = me; for (let i = 0; i < n; i++) if (i !== me && diff(i, best).m > 0) best = i;
+  const avg = i => { const s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / k) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
+  const out = { kind: pre.kind, samples: k, pile: v.pile.length, next: (v.seat + 1) & 3, mine: { a: cands[me][cands[me].length - 1], st: avg(me) } };
+  if (best !== me) { const d = diff(best, me); Object.assign(out, { verdict: 'worse', gain: Math.round(d.m), se: Math.round(d.se), best: { a: cands[best][cands[best].length - 1], st: avg(best) } }); }
+  else { // the person picked the best: compare with the runner-up
+    let sec = -1, sd = null; for (let i = 0; i < n; i++) if (i !== me) { const d = diff(me, i); if (!sd || d.m < sd.m) { sd = d; sec = i; } }
+    if (sec < 0) return null;
+    Object.assign(out, { verdict: 'best', gain: Math.round(sd.m), se: Math.round(sd.se), best: { a: cands[sec][cands[sec].length - 1], st: avg(sec) } });
+  }
+  const p = prep(v); out.why = coachWhy(v, p, out);
+  if (!out.why) return null;
+  out.snap = snapOf(v, { thrown: a.type === 'discard' ? a.card : null, better: out.verdict === 'worse' && out.best.a.type === 'discard' ? out.best.a.card : null });
+  return out;
+}

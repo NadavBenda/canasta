@@ -50,11 +50,12 @@ const OUT = process.argv[2], PORT = 8486, id = (r, s, d = 0) => d * 52 + s * 13 
     ok(await p1.evaluate(() => window.__st().game.phase !== 'roundEnd' && !document.querySelector('#nx')), 'both ready: the next round starts');
     // B: warnings, big pile, long press, red canasta
     const p3 = await page('tester', '/g/bbbbb'); await p3.waitForSelector('.hand .card'); await p3.waitForTimeout(600);
-    const warn = await p3.textContent('.warn').catch(() => '');
-    ok(/יכולים לצאת/.test(warn) && /ביד: \d+/.test(warn), 'warning when they can go out: ' + warn);
+    const warn = await p3.$$eval('.pl.warn', es => es.map(e => e.textContent));
+    ok(warn.length === 1 && /זיגי/.test(warn[0]) && !(await p3.$('.warn:not(.pl)')), 'the name of the one who can go out gets a red frame: ' + warn);
+    ok(!/ערמה:/.test(await p3.textContent('.status')), 'no pile reason in the status line');
     ok(!!(await p3.$('#pile b.big')), 'a big pile count stands out');
     const box = await (await p3.$(`[data-c="${id(9, 0)}"]`)).boundingBox();
-    await p3.mouse.move(box.x + 6, box.y + 10); await p3.mouse.down(); await p3.waitForTimeout(700); await p3.mouse.up(); await p3.waitForTimeout(300);
+    await p3.mouse.move(box.x + 6, box.y + 10); await p3.mouse.down(); await p3.waitForTimeout(700); await p3.mouse.up(); await p3.waitForTimeout(500);
     const selN = await p3.$$eval('.hand .card.sel', es => es.length);
     ok(selN === 3, 'long press picks all three 9s: ' + selN);
     await p3.screenshot({ path: OUT + '/warn.png' });

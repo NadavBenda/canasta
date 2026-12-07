@@ -546,12 +546,13 @@ function coachCands(v, a, P, p) {
 // Play every candidate (a list of actions) to the end of the round on the same random deals.
 function runCands(v, cands, budget, P, stopped) {
   const n = cands.length, sum = new Float64Array(n), sq = new Float64Array(n), stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
+  const half = [0, 1].map(() => ({ sum: new Float64Array(n), sq: new Float64Array(n), k: 0 })); // even samples choose, odd ones measure
   const end = Date.now() + budget; let k = 0;
   while ((CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 20 && stopped())) && k < 4000) {
-    const base = sample(v); let x0 = 0; k++;
+    const base = sample(v); let x0 = 0; k++; half[k & 1].k++;
     for (let i = 0; i < n; i++) {
       let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: -5000, st: null }; }
-      if (i === 0) x0 = r.x; const d = r.x - x0; sum[i] += d; sq[i] += d * d;
+      if (i === 0) x0 = r.x; const d = r.x - x0; sum[i] += d; sq[i] += d * d; half[k & 1].sum[i] += d; half[k & 1].sq[i] += d * d;
       if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
     }
     if (!CFG.samples && k >= 300 && k % 50 === 0) { // stop early once the verdict is clear either way
@@ -561,9 +562,12 @@ function runCands(v, cands, budget, P, stopped) {
     }
   }
   if (k < 20) return null;
-  const mean = i => sum[i] / k, se = i => Math.sqrt(Math.max(1, sq[i] / k - mean(i) ** 2) / k);
-  let best = 0; for (let i = 1; i < n; i++) if (mean(i) > mean(best)) best = i;
-  let second = -1; for (let i = 0; i < n; i++) if (i !== best && (second < 0 || mean(i) > mean(second))) second = i;
+  // With many candidates the best-looking one is partly luck; choose on one half of the samples, measure on the other.
+  const split = n > 2 && k >= 40, C = split ? half[0] : { sum, sq, k }, M = split ? half[1] : { sum, sq, k };
+  const pickM = i => C.sum[i] / C.k, mean = i => M.sum[i] / M.k, se = i => Math.sqrt(Math.max(1, M.sq[i] / M.k - mean(i) ** 2) / M.k);
+  let best = 0; for (let i = 1; i < n; i++) if (pickM(i) > pickM(best)) best = i;
+  let second = -1; for (let i = 0; i < n; i++) if (i !== best && (second < 0 || pickM(i) > pickM(second))) second = i;
+  if (best !== 0 && mean(best) <= 0) return null; // the other half did not confirm it
   const avg = i => { const s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / k) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
   const out = { samples: k, mineIdx: 0, mine: { a: cands[0][cands[0].length - 1], acts: cands[0], st: avg(0) } };
   if (best !== 0) Object.assign(out, { verdict: 'worse', bestIdx: best, gain: Math.round(mean(best)), se: Math.round(se(best)), best: { a: cands[best][cands[best].length - 1], acts: cands[best], st: avg(best) } });
@@ -691,7 +695,7 @@ function coachWhy(v, p, o) {
       if (kn >= need && feeds >= 0.3) R.push({ w: 90, k: 'knownPair', rank: r, n: kn, who: next, pile: v.pile.length + 1, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
       else if (feeds >= 0.15 && v.pile.length >= 5) {
         const seen = 8 - u.rk[r] - p.nat[r].length;
-        if (seen <= 4) R.push({ w: 70, k: 'liveRank', rank: r, seen, who: next, pile: v.pile.length, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
+        if (seen <= 4) R.push({ w: 70, k: 'liveRank', rank: r, seen, unseen: u.rk[r], who: next, pile: v.pile.length, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
       }
       const fit = p.sets[r] || p.seqs.some(m => m.cards.length < 7 && m.suit === SUIT[bc] && seqEnds(m).includes(r));
       const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);

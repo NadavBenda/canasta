@@ -37,10 +37,6 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
   room.coach = (room.coach || []).filter(x => x.round === round);
   rs.forEach((r, i) => {
     const x = { id: id * 2 + i, seat, turn, round, ...r };
-    // a rule of thumb the third time the same clear mistake comes back in this game
-    if (x.verdict === 'worse' && x.gain >= 80 && x.gain > 2 * x.se) for (const w of x.why) {
-      const t = ((room.tips ||= {})[seat] ||= {}); t[w.k] = (t[w.k] || 0) + 1; if (t[w.k] === 3) x.tip = w.k;
-    }
     if (x.kind === 'discard') x.after = room.fed?.[round + ':' + turn];
     room.coach.push(x);
   });
@@ -77,7 +73,7 @@ function coachChoice(room, seat, key, before, a, extra) {
   const finish = () => {
     const x = pre.result ? coachPick(pre.v, pre.result, a) : null;
     if (x) addCoach(room, seat, round, turn, pre.id, [x], deal);
-    if (!x && (a.type !== 'discard' || !pre.result || pre.result.k < 50)) return fallback();
+    if (!x && (!pre.result || pre.result.k < 50)) return fallback(); // enough samples and nothing concrete to say: say nothing
     if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true }); // the turn as a whole is judged afterwards
   };
   if (pre.result !== undefined) finish(); else { pre.onDone = finish; stopCoach(pre.id); }

@@ -143,3 +143,22 @@ test('the best first meld with the pile is exact: the engine accepts it at that 
   }
   assert.ok(checked > 100);
 });
+test('a round with a meld taken back (undo) still replays exactly', async () => {
+  const { decide } = await import('../bot.js');
+  let done = 0;
+  for (let k = 0; k < 60 && done < 5; k++) {
+    const g = E.newGame(k & 3), before = g.scores.slice(); let undone = false, snap = null;
+    while (g.phase === 'draw' || g.phase === 'play') {
+      const a = decide(E.view(g, g.turn)), s = g.turn; E.act(g, s, a);
+      if ((a.type === 'draw' || a.type === 'take') && g.phase === 'play') snap = JSON.parse(JSON.stringify({ ...g, log: undefined }));
+      if (a.type === 'meld' && !undone && g.phase === 'play' && snap) { // take it back, the way the server does
+        const log = g.log, evN = g.evN; Object.assign(g, JSON.parse(JSON.stringify(snap))); g.log = log; g.evN = evN; E.note(g, { t: 'undo', seat: s }); undone = true;
+      }
+    }
+    if (!undone) continue;
+    const rec = JSON.parse(JSON.stringify({ round: g.round, starter: g.starter, deal: g.deal, reshuffled: g.reshuffled, scoresBefore: before, log: g.log }));
+    const r = E.replayRound(rec);
+    assert.deepEqual(r.result.teams.map(t => t.total), g.result.teams.map(t => t.total)); assert.deepEqual(r.result.hands, g.result.hands); done++;
+  }
+  assert.ok(done >= 3, 'rounds with an undo: ' + done);
+});

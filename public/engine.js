@@ -98,6 +98,7 @@ export function restartRound(g, rnd = Math.random) {
   g.phase = 'roundEnd'; g.round--; g.starter = (g.starter + 3) & 3;
   startRound(g, rnd);
 }
+export const note = (g, e) => log(g, e); // for the server: an event that is not a move (taking back a meld)
 function log(g, e) { if (g.sim) return; e.n = g.evN = (g.evN || 0) + 1; g.log.push(e); if (g.log.length > 5000) g.log.shift(); }
 // Move red threes to the table and replace them. (Reshuffles if the stock runs out.)
 function pullRed3(g, seat) {
@@ -288,7 +289,9 @@ export function replayRound(rec, onStep = () => {}) {
   if (!rec.deal) throw new Error('this round was saved before deals were recorded');
   const g = { scores: rec.scoresBefore.slice(), round: rec.round - 1, starter: (rec.starter + 3) & 3, history: [], phase: 'roundEnd', winner: null, replay: (rec.reshuffled || []).map(x => x.slice()) };
   startRound(g, Math.random, rec.deal);
+  let snap = null; const keep = () => JSON.parse(JSON.stringify({ ...g, log: undefined, replay: undefined }));
   for (const e of rec.log) {
+    if (e.t === 'undo') { Object.assign(g, JSON.parse(JSON.stringify(snap)), { log: g.log, replay: g.replay }); onStep(g, e); continue; }
     if (e.t === 'draw') draw(g, e.seat);
     else if (e.t === 'discard') discard(g, e.seat, e.card);
     else if (e.t === 'meld' || e.t === 'take') {
@@ -300,6 +303,7 @@ export function replayRound(rec, onStep = () => {}) {
       if (e.t === 'take') { const k = e.ops.findIndex(op => op.cards.includes(e.top)); const [first] = ops.splice(k, 1); takePile(g, e.seat, [{ cards: first.cards }, ...ops]); }
       else meld(g, e.seat, ops);
     } else continue;
+    if ((e.t === 'draw' || e.t === 'take') && g.phase === 'play') snap = keep();
     onStep(g, e);
   }
   return g;

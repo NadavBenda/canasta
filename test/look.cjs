@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 (async () => {
   const URL = process.argv[2], OUT = process.argv[3], dark = process.argv[4] === 'dark';
   const b = await chromium.launch(dark ? { args: ['--enable-features=WebContentsForceDark'] } : {});
-  const c = await b.newContext({ viewport: { width: 390, height: 690 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: dark ? 'dark' : 'light' });
+  const c = await b.newContext({ viewport: { width: 390, height: 690 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: dark ? 'dark' : 'light' }); await c.addInitScript(() => localStorage.setItem('throwMode', 'button'));
   const p = await c.newPage(), errs = [];
   if (dark) await p.route(URL + '/', async r => { // check the fallback: no color-scheme hint
     const x = await r.fetch(); const t = await x.text();

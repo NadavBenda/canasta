@@ -758,25 +758,46 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
     for (const c of v.hand) { const k = cardKey(c); if (seen.has(k)) continue; seen.add(k); cands.push([{ type: 'discard', card: c }]); }
     const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]);
   }
-  const n = cands.length, xs = [], stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
+  const n = cands.length, xs = [], stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 })), cnt = new Array(n).fill(0);
+  const bases = []; let alive = [...Array(n).keys()];
   const end = Date.now() + budget; let k = 0;
   while (Date.now() < end && !(k >= 1 && stopped()) && k < 3000) {
-    const base = sample(v), row = new Float64Array(n); k++;
-    for (let i = 0; i < n; i++) {
+    const base = sample(v), row = new Float64Array(n).fill(NaN); k++; bases.push(base);
+    for (const i of alive) {
       let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
-      row[i] = r.x; if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
+      row[i] = r.x; cnt[i]++; if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
     }
     xs.push(...row);
+    // racing: a move whose best case (mean + z·se of its paired difference) is still below the leader stops being played.
+    // Its column is filled in later only if the person picks it.
+    if (RACE.z && k >= RACE.m0 && k % 5 === 0 && alive.length > 2) {
+      const mean = i => { let t = 0; for (let j = 0; j < k; j++) t += xs[j * n + i]; return t / k; };
+      const L = alive.reduce((b, i) => (mean(i) > mean(b) ? i : b), alive[0]);
+      const keep = alive.filter(i => { if (i === L) return true; let t = 0, q = 0; for (let j = 0; j < k; j++) { const d = xs[j * n + i] - xs[j * n + L]; t += d; q += d * d; } const m = t / k, se = Math.sqrt(Math.max(1, q / k - m * m) / k); return m + RACE.z * se >= 0; });
+      alive = keep.length >= 2 ? keep : alive;
+    }
   }
-  return { kind, cands, n, k, xs, stats };
+  return { kind, cands, n, k, xs, stats, cnt, alive, _bases: bases };
 }
+// Calibrated offline on 75 decision points x 800 deals (z=1.5 after 30: about 1.6x more bad throws caught at ~2 s, same false-alarm rate).
+export const RACE = { z: 1.5, m0: 30 };
+// Fill in one move on every stored deal where it was not played (the person picked a move the race had dropped).
+export function coachFill(pre, idx, P = DEFAULTS) {
+  const { v, cands, n, k, xs, stats, cnt, _bases: bases } = pre;
+  for (let j = 0; j < k; j++) if (Number.isNaN(xs[j * n + idx])) {
+    let r; try { r = rolloutStats(clone(bases[j]), v.seat, cands[idx], P); } catch (e) { if (!e.rule) throw e; r = { x: value(bases[j], v.seat & 1) - 5000, st: null }; }
+    xs[j * n + idx] = r.x; cnt[idx]++; if (r.st) for (const f in r.st) stats[idx][f] += r.st[f];
+  }
+  return { idx, col: Array.from({ length: k }, (_, j) => xs[j * n + idx]), st: stats[idx], cnt: cnt[idx] };
+}
+export const moveIndex = (pre, a) => pre.cands.findIndex(c => c[0].type === a.type && (a.type !== 'discard' || cardKey(c[0].card) === cardKey(a.card)));
 // When the quick verdict is not clear: keep studying only the person's move and the two best-looking others
 // (a sample then costs 3 simulations instead of one per card in hand, so the answer gets sure much sooner).
 export function focusCands(pre, a) {
   if (!pre || pre.kind !== 'discard' || a.type !== 'discard') return null;
   const { cands, n, k, xs } = pre, me = cands.findIndex(c => c[0].type === 'discard' && cardKey(c[0].card) === cardKey(a.card)); if (me < 0) return null;
   const mean = i => { let t = 0; for (let j = 0; j < k; j++) t += xs[j * n + i]; return t / k; };
-  const others = [...Array(n).keys()].filter(i => i !== me).sort((x, y) => mean(y) - mean(x)).slice(0, 2);
+  const others = [...Array(n).keys()].filter(i => i !== me && !Number.isNaN(mean(i))).sort((x, y) => mean(y) - mean(x)).slice(0, 2);
   return others.length ? [cands[me], ...others.map(i => cands[i])] : null;
 }
 // The verdict for what the person actually did, from the study above.
@@ -790,7 +811,7 @@ export function coachPick(v, pre, a, minSamples = 25) {
   const diff = (i, j, par = -1) => { let s = 0, q = 0, c = 0; for (let t = 0; t < k; t++) { if (par >= 0 && (t & 1) !== par) continue; const d = xs[t * n + i] - xs[t * n + j]; s += d; q += d * d; c++; } const m = s / c; return { m, se: Math.sqrt(Math.max(1, q / c - m * m) / c) }; };
   const split = k >= 2 * minSamples, pick = split ? 0 : -1, meas = split ? 1 : -1;
   let best = me; for (let i = 0; i < n; i++) if (i !== me && diff(i, best, pick).m > 0) best = i;
-  const avg = i => { const s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / k) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
+  const avg = i => { const c = pre.cnt ? Math.max(1, pre.cnt[i]) : k, s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / c) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
   const out = { kind: pre.kind, samples: k, pile: v.pile.length, next: (v.seat + 1) & 3, mine: { a: cands[me][cands[me].length - 1], st: avg(me) } };
   if (best !== me) { const d = diff(best, me, meas); if (d.m <= 0) return null; Object.assign(out, { verdict: 'worse', gain: Math.round(d.m), se: Math.round(d.se), best: { a: cands[best][cands[best].length - 1], st: avg(best) } }); }
   else { // the person picked the best: compare with the runner-up
@@ -803,3 +824,4 @@ export function coachPick(v, pre, a, minSamples = 25) {
   out.snap = snapOf(v, { thrown: a.type === 'discard' ? a.card : null, better: out.verdict === 'worse' && out.best.a.type === 'discard' ? out.best.a.card : null });
   return out;
 }
+export const _internal = { sample: v => sample(v), clone: g => clone(g), rolloutStats: (g, s, a, P) => rolloutStats(g, s, a, P), cardKey: c => cardKey(c) };

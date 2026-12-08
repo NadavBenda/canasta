@@ -7,7 +7,7 @@ const OUT = process.argv[2], LVL = process.argv[3] || 'normal', PORT = 8484, thi
   const srv = spawn('node', ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT, DATA, PACE: '500', SAME: '500', BUDGET: '200' }, stdio: ['ignore', 'inherit', 'inherit'] });
   await new Promise(r => setTimeout(r, 1200));
   const b = await chromium.launch(), c = await b.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-  await c.addInitScript(l => { localStorage.setItem('coachLvl', l); localStorage.setItem('name', 'נדב'); }, LVL);
+  await c.addInitScript(l => { localStorage.setItem('coachLvl', l); localStorage.setItem('name', 'נדב'); localStorage.setItem('throwMode', 'button'); }, LVL);
   const p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('http://127.0.0.1:' + PORT); await p.waitForFunction(() => !document.body.innerText.includes('מתחבר'));
   await p.fill('#nm', 'נדב'); await p.click('#new'); await p.waitForSelector('#start'); await p.click('#start'); await p.waitForSelector('.hand .card');

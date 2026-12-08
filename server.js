@@ -1,6 +1,6 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads'; import { fileURLToPath } from 'node:url'; import { WebSocketServer } from 'ws';
-import * as E from './public/engine.js'; import { decide, coachPick, focusCands } from './bot.js';
+import * as E from './public/engine.js'; import { decide, coachPick, focusCands, moveIndex } from './bot.js';
 const DIR = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(DIR, 'public'), DATA = process.env.DATA || path.join(DIR, 'data');
 const PORT = +process.env.PORT || 8473, BUDGET = +process.env.BUDGET || 900, PACE = +(process.env.PACE ?? 1300), SAME = +(process.env.SAME ?? 2400); // SAME: between steps of one bot's turn
 fs.mkdirSync(DATA, { recursive: true });
@@ -25,7 +25,7 @@ const COACH = +(process.env.COACH ?? 30000); // longest a single move may be stu
 const stopFlag = new Int32Array(new SharedArrayBuffer(4)); // the id of the job that should stop now
 function spawnCoach() {
   coachW = new Worker(path.join(DIR, 'coachworker.js'), { workerData: { stop: stopFlag.buffer } });
-  coachW.on('message', ({ id, r }) => { if (process.env.COACH_LOG) console.log('coach job', id, ...(Array.isArray(r) ? r.map(x => `${x.kind} ${x.verdict} ${x.gain}±${x.se} n=${x.samples} [${(x.why || []).map(w => w.k)}]`) : [r ? `pre k=${r.k}` : 'nothing'])); const j = cjobs.get(id); cjobs.delete(id); running = null; j?.done(r); nextCoach(); });
+  coachW.on('message', ({ id, r }) => { if (process.env.COACH_LOG) console.log('coach job', id, ...(Array.isArray(r) ? r.map(x => `${x.kind} ${x.verdict} ${x.gain}±${x.se} n=${x.samples} [${(x.why || []).map(w => w.k)}]`) : [r ? (r.col ? `fill ${r.col.length}` : `pre k=${r.k} alive ${r.alive?.length}/${r.n}`) : 'nothing'])); const j = cjobs.get(id); cjobs.delete(id); running = null; j?.done(r); nextCoach(); });
   coachW.on('error', e => { console.error(e); for (const j of cjobs.values()) j.done(null); cjobs.clear(); cqueue.length = 0; running = null; spawnCoach(); });
 }
 function nextCoach() { if (running || !cqueue.length) return; running = cqueue.shift(); coachW.postMessage(running.msg); }
@@ -52,8 +52,9 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
 const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed' };
 const lessons = ws => ws.filter((w, i) => ws.findIndex(y => (LESSON[y.k] || y.k) === (LESSON[w.k] || w.k)) === i).slice(0, 3);
 const coachOn = (room, seat) => COACH && room.seats[seat]?.pid && !room.seats[seat].auto && !room.seats[seat].noCoach;
-function queueJob(job) {
+function queueJob(job, urgent = false) {
   cjobs.set(job.id, job);
+  if (urgent) { cqueue.unshift(job); return nextCoach(); } // short and needed now: goes first without dropping anything
   if (running) stopCoach(running.id);
   for (const q of cqueue.splice(0)) { cjobs.delete(q.id); q.done(null); } // an older job that never started is dropped
   cqueue.push(job); nextCoach();
@@ -91,7 +92,18 @@ function coachChoice(room, seat, key, before, a, extra) {
     if (focus) coachMove(room, seat, before, a, { ...(extra || {}), focus, kind: 'discard' }, x);
     else if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true });
   };
-  if (pre.result !== undefined) finish(); else { pre.onDone = finish; stopCoach(pre.id); }
+  // the race may have stopped playing the move the person picked: fill it in on the same deals first (a fraction of a second)
+  const fill = () => {
+    const r = pre.result, i = r ? moveIndex(r, a) : -1;
+    if (i < 0 || r.alive.includes(i)) return finish();
+    const id = ++cid, t0 = Date.now();
+    queueJob({ id, room, seat, msg: { id, type: 'fill', pre: pre.id, idx: i }, done: f => {
+      if (process.env.COACH_LOG) console.log('coach fill', Date.now() - t0, 'ms');
+      if (f) { for (let j = 0; j < r.k; j++) r.xs[j * r.n + i] = f.col[j]; r.stats[i] = f.st; r.cnt[i] = f.cnt; r.alive = [...r.alive, i]; } else r.k = 0; // lost: fall back to studying afterwards
+      finish();
+    } }, true);
+  };
+  if (pre.result !== undefined) fill(); else { pre.onDone = fill; stopCoach(pre.id); }
 }
 if (COACH) spawnCoach();
 // The next player took the pile right after a person's throw: keep it with that throw (the coach mentions it).
@@ -221,6 +233,13 @@ function handle(c, m) {
     case 'log': if (g && room.helpers !== false) send(c, { t: 'log', round: g.round, log: g.log.filter(e => e.t !== 'draw') }); return;
     case 'leave': c.room = null; push(room); return;
     case 'habits': if (seat >= 0) send(c, habits(room, seat)); return;
+    case 'undo': { // take back everything laid down since drawing (not the meld that came with taking the pile)
+      const tk = g && g.round + ':' + g.turns + ':' + seat, sn = room._snap;
+      if (!g || g.turn !== seat || g.phase !== 'play' || !sn || sn.key !== tk || !sn.melded) return send(c, { t: 'err', m: 'אין הורדה לבטל' });
+      const log = g.log, evN = g.evN; Object.assign(g, JSON.parse(JSON.stringify(sn.g))); g.log = log; g.evN = evN;
+      E.note(g, { t: 'undo', seat }); sn.melded = false; if (room.tstart?.key === tk) room.tstart.acts = []; room._pre = null;
+      break;
+    }
     case 'coach': if (seat >= 0) { room.seats[seat].noCoach = m.off ? true : undefined; save(); } return; // a coach that is off costs no work
     case 'sit': {
       const i = m.seat | 0; if (i < 0 || i > 3 || room.seats[i].pid) return send(c, { t: 'err', m: 'המקום תפוס' });
@@ -257,6 +276,10 @@ function handle(c, m) {
         E.act(g, seat, m.a || {});
         if (m.a?.type === 'take') noteTaken(room, seat, turnBefore, pileBefore);
         if (m.a?.type === 'meld' && room.tstart?.key === tk) room.tstart.acts.push(m.a);
+        // what the turn looked like right after drawing: laying down can be taken back until the throw
+        if ((m.a?.type === 'draw' || m.a?.type === 'take') && g.phase === 'play') room._snap = { key: tk, g: JSON.parse(JSON.stringify({ ...g, log: undefined })), melded: false };
+        else if (m.a?.type === 'meld' && room._snap?.key === tk) room._snap.melded = true;
+        else if (m.a?.type === 'discard') room._snap = null;
         if ((m.a?.type === 'draw' || m.a?.type === 'take') && g.phase === 'play') room.tstart = { key: tk, v: JSON.parse(JSON.stringify(E.view(g, seat))), acts: [] };
         if (before) coachChoice(room, seat, keyBefore, before, m.a, m.a.type === 'discard' && room.tstart?.key === tk ? { start: room.tstart.v, acts: room.tstart.acts } : null);
       } catch (e) { if (!e.rule) { console.error(e); return; } return send(c, { t: 'err', m: e.message }); }

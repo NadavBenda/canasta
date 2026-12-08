@@ -1,6 +1,6 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads'; import { fileURLToPath } from 'node:url'; import { WebSocketServer } from 'ws';
-import * as E from './public/engine.js'; import { decide, coachPick } from './bot.js';
+import * as E from './public/engine.js'; import { decide, coachPick, focusCands } from './bot.js';
 const DIR = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(DIR, 'public'), DATA = process.env.DATA || path.join(DIR, 'data');
 const PORT = +process.env.PORT || 8473, BUDGET = +process.env.BUDGET || 900, PACE = +(process.env.PACE ?? 1300), SAME = +(process.env.SAME ?? 2400); // SAME: between steps of one bot's turn
 fs.mkdirSync(DATA, { recursive: true });
@@ -25,7 +25,7 @@ const COACH = +(process.env.COACH ?? 30000); // longest a single move may be stu
 const stopFlag = new Int32Array(new SharedArrayBuffer(4)); // the id of the job that should stop now
 function spawnCoach() {
   coachW = new Worker(path.join(DIR, 'coachworker.js'), { workerData: { stop: stopFlag.buffer } });
-  coachW.on('message', ({ id, r }) => { if (process.env.COACH_LOG) console.log('coach job', id, 'samples', r?.samples ?? 0, r?.verdict ?? '-'); const j = cjobs.get(id); cjobs.delete(id); running = null; j?.done(r); nextCoach(); });
+  coachW.on('message', ({ id, r }) => { if (process.env.COACH_LOG) console.log('coach job', id, ...(Array.isArray(r) ? r.map(x => `${x.kind} ${x.verdict} ${x.gain}±${x.se} n=${x.samples} [${(x.why || []).map(w => w.k)}]`) : [r ? `pre k=${r.k}` : 'nothing'])); const j = cjobs.get(id); cjobs.delete(id); running = null; j?.done(r); nextCoach(); });
   coachW.on('error', e => { console.error(e); for (const j of cjobs.values()) j.done(null); cjobs.clear(); cqueue.length = 0; running = null; spawnCoach(); });
 }
 function nextCoach() { if (running || !cqueue.length) return; running = cqueue.shift(); coachW.postMessage(running.msg); }
@@ -38,10 +38,20 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
   rs.forEach((r, i) => {
     const x = { id: id * 2 + i, seat, turn, round, ...r };
     if (x.kind === 'discard') x.after = room.fed?.[round + ':' + turn];
+    // the throw and the whole turn are one moment: one note, the bigger verdict, the lessons of both (each lesson once)
+    const same = x.kind !== 'draw' && room.coach.find(e => e.seat === seat && e.round === round && e.turn === turn && e.kind !== 'draw');
+    if (same) {
+      if (x.verdict !== same.verdict) { if (x.gain > same.gain) Object.assign(same, { ...x, id: same.id }); return; } // a good throw in a bad turn: the bigger one speaks
+      const big = x.gain > same.gain, why = lessons([...(big ? x.why : same.why), ...(big ? same.why : x.why)]), after = same.after || x.after;
+      if (big) Object.assign(same, { ...x, id: same.id }); same.why = why; if (after) same.after = after; return;
+    }
     room.coach.push(x);
   });
   push(room);
 }
+const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed' };
+const lessons = ws => ws.filter((w, i) => ws.findIndex(y => (LESSON[y.k] || y.k) === (LESSON[w.k] || w.k)) === i).slice(0, 3);
+const coachOn = (room, seat) => COACH && room.seats[seat]?.pid && !room.seats[seat].auto && !room.seats[seat].noCoach;
 function queueJob(job) {
   cjobs.set(job.id, job);
   if (running) stopCoach(running.id);
@@ -49,16 +59,18 @@ function queueJob(job) {
   cqueue.push(job); nextCoach();
 }
 // After the move: studies what could not be prepared (the whole turn with what was laid down).
-function coachMove(room, seat, v, a, extra) {
-  if (!COACH || room.seats[seat]?.auto) return;
+function coachMove(room, seat, v, a, extra, quick = null) {
+  if (!coachOn(room, seat)) return;
   const id = ++cid, round = room.game.round, turn = room.game.turns, deal = room.game.deal;
-  queueJob({ id, room, seat, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, rs, deal) });
+  // quick: the first verdict, kept if the longer study ends with nothing to say about the throw
+  const keep = rs => (quick && !(rs || []).some(r => r.kind === 'discard') ? [...(rs || []), quick] : rs);
+  queueJob({ id, room, seat, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, keep(rs), deal) });
 }
 // While a person is on turn: study every choice they could make, so the verdict is ready the moment they choose.
 const preKey = (g, s) => `${g.round}:${g.turns}:${g.phase}:${g.pile.length}:${g.hands[s].slice().sort((x, y) => x - y).join(',')}`;
 function coachPreStart(room) {
   const g = room.game; if (!COACH || !g || (g.phase !== 'draw' && g.phase !== 'play')) return;
-  const seat = g.turn, s = room.seats[seat]; if (!s?.pid || s.auto) return;
+  const seat = g.turn; if (!coachOn(room, seat)) return;
   const key = preKey(g, seat); if (room._pre?.key === key) return;
   const id = ++cid, v = JSON.parse(JSON.stringify(E.view(g, seat)));
   const pre = room._pre = { id, key, seat, v, result: undefined, onDone: null };
@@ -68,13 +80,16 @@ function coachPreStart(room) {
 function coachChoice(room, seat, key, before, a, extra) {
   const pre = room._pre, g = room.game, round = g.round, turn = g.turns, deal = g.deal;
   const fallback = () => coachMove(room, seat, before, a, extra);
-  if (!COACH || !pre || pre.key !== key || pre.seat !== seat) return fallback();
+  if (!coachOn(room, seat) || !pre || pre.key !== key || pre.seat !== seat) return fallback();
   room._pre = null;
   const finish = () => {
-    const x = pre.result ? coachPick(pre.v, pre.result, a) : null;
-    if (x) addCoach(room, seat, round, turn, pre.id, [x], deal);
-    if (!x && (!pre.result || pre.result.k < 50)) return fallback(); // enough samples and nothing concrete to say: say nothing
-    if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true }); // the turn as a whole is judged afterwards
+    const r = pre.result, x = r ? coachPick(pre.v, r, a) : null, sure = x && x.gain > 2.5 * x.se;
+    if (!r || r.k < 50) { if (x) addCoach(room, seat, round, turn, pre.id, [x], deal); return fallback(); }
+    if (sure || a.type !== 'discard') { if (x) addCoach(room, seat, round, turn, pre.id, [x], deal); if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true }); return; }
+    // not sure yet: go on with just this move and the two best others while the others play (the whole turn is judged in the same job)
+    const focus = focusCands(r, a);
+    if (focus) coachMove(room, seat, before, a, { ...(extra || {}), focus, kind: 'discard' }, x);
+    else if (extra) coachMove(room, seat, before, a, { ...extra, turnOnly: true });
   };
   if (pre.result !== undefined) finish(); else { pre.onDone = finish; stopCoach(pre.id); }
 }
@@ -87,7 +102,8 @@ function noteTaken(room, taker, turn, n) {
   if (x) { x.after = room.fed[key]; }
 }
 function coachTurn(room) { // the player is on turn again: wrap up the study of their last move
-  const g = room.game; if (running && !running.msg.type && running.room === room && g && g.turn === running.seat && g.phase === 'draw') stopCoach(running.id);
+  // wrap up when the player before them starts, so the note is on screen before their own turn comes back
+  const g = room.game; if (running && !running.msg.type && running.room === room && g && (g.turn === running.seat || g.turn === ((running.seat + 3) & 3)) && g.phase === 'draw') stopCoach(running.id);
 }
 const ask = (v, level, memory) => new Promise(r => { const id = ++wid; jobs.set(id, r); worker.postMessage({ id, v, level, memory, budget: BUDGET }); setTimeout(() => { if (jobs.delete(id)) r({}); }, 15000); });
 const VER = crypto.createHash('md5').update(['app.js', 'engine.js', 'style.css', 'art.js', 'sound.js', 'index.html'].map(f => fs.readFileSync(path.join(PUB, f))).join('')).digest('hex').slice(0, 8);
@@ -205,6 +221,7 @@ function handle(c, m) {
     case 'log': if (g && room.helpers !== false) send(c, { t: 'log', round: g.round, log: g.log.filter(e => e.t !== 'draw') }); return;
     case 'leave': c.room = null; push(room); return;
     case 'habits': if (seat >= 0) send(c, habits(room, seat)); return;
+    case 'coach': if (seat >= 0) { room.seats[seat].noCoach = m.off ? true : undefined; save(); } return; // a coach that is off costs no work
     case 'sit': {
       const i = m.seat | 0; if (i < 0 || i > 3 || room.seats[i].pid) return send(c, { t: 'err', m: 'המקום תפוס' });
       if (seat >= 0) { if (g) return; room.seats[seat] = {}; }

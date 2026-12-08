@@ -340,12 +340,14 @@ function value(g, team) {
   if (g.phase === 'gameOver') d += g.winner === team ? 1500 : -1500;
   return d;
 }
+// A simulation that runs too long is scored as if the round ended there (the score is a running total, so 0 would be far off).
+function cutValue(g, team) { return value(g, team) + E.scoreTeam(g, team, -1).total - E.scoreTeam(g, 1 - team, -1).total; }
 function rollout(g, seat, first, P) {
   const team = seat & 1; let a = first, guard = 0;
   while (true) {
     if (a) { E.act(g, g.turn, a); a = null; }
     if (g.phase === 'roundEnd' || g.phase === 'gameOver') return value(g, team);
-    if (++guard > 900) return 0;
+    if (++guard > 900) return cutValue(g, team);
     a = decide(E.view(g, g.turn), P);
   }
 }
@@ -359,7 +361,7 @@ function compare(v, cands, budget, P) {
   const run = (base, i) => {
     const g = clone(base);
     try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); return rollout(g, v.seat, acts[acts.length - 1], P); }
-    catch (e) { if (!e.rule) throw e; return -5000; }
+    catch (e) { if (!e.rule) throw e; return value(base, v.seat & 1) - 5000; }
   };
   const end = Date.now() + budget; let k = 0;
   while (CFG.samples ? k < CFG.samples : Date.now() < end && k < 2000) {
@@ -522,7 +524,7 @@ function rolloutStats(g, seat, acts, P) {
       st.caught = r.teams[team].canasta ? 0 : 1; st.hand = r.teams[team].hand; st.turns = g.turns - t0;
       return { x: value(g, team), st };
     }
-    if (++guard > 900) return { x: 0, st };
+    if (++guard > 900) return { x: cutValue(g, team), st };
     a = decide(E.view(g, g.turn), P);
   }
 }
@@ -547,11 +549,11 @@ function coachCands(v, a, P, p) {
 function runCands(v, cands, budget, P, stopped) {
   const n = cands.length, sum = new Float64Array(n), sq = new Float64Array(n), stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
   const half = [0, 1].map(() => ({ sum: new Float64Array(n), sq: new Float64Array(n), k: 0 })); // even samples choose, odd ones measure
-  const end = Date.now() + budget; let k = 0;
-  while ((CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 20 && stopped())) && k < 4000) {
+  const t0 = Date.now(), end = t0 + budget; let k = 0;
+  while ((CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 20 && Date.now() - t0 > 2500 && stopped())) && k < 4000) {
     const base = sample(v); let x0 = 0; k++; half[k & 1].k++;
     for (let i = 0; i < n; i++) {
-      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: -5000, st: null }; }
+      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
       if (i === 0) x0 = r.x; const d = r.x - x0; sum[i] += d; sq[i] += d * d; half[k & 1].sum[i] += d; half[k & 1].sq[i] += d * d;
       if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
     }
@@ -616,7 +618,7 @@ export function coachEval(v, a, budget = 900, P = DEFAULTS, stopped = () => fals
   const out = [], p = prep(v);
   const s = extra?.start, acts = extra?.acts || [];
   const turnToo = a.type === 'discard' && s && s.hand && v.hand.length > 1;
-  const c = extra?.turnOnly ? null : coachCands(v, a, P, p);
+  const c = extra?.turnOnly ? null : extra?.focus ? { kind: extra.kind, cands: extra.focus } : coachCands(v, a, P, p);
   if (c && c.cands.length >= 2) {
     const r = runCands(v, c.cands, turnToo ? budget / 2 : budget, P, stopped);
     if (r) {
@@ -653,7 +655,7 @@ function turnWhy(s, p, o, acts, close) {
   const melded = acts.flatMap(x => x.ops.flatMap(op => op.cards)), goodMelded = goodActs.filter(x => x.type === 'meld').flatMap(x => x.ops.flatMap(op => op.cards));
   const cansG = G.clean + G.dirty + G.seq, cansB = B.clean + B.dirty + B.seq;
   if (close) { // a canasta could have been closed right now and was not
-    const id = close[0].to, m = p.mine.find(x => x.id === id), closedIt = acts.some(x => x.ops.some(op => op.to === id && m.cards.length + op.cards.length >= 7));
+    const id = close[0].to, m = p.mine.find(x => x.id === id), added = acts.flatMap(x => x.ops.filter(op => op.to === id)).reduce((t, op) => t + op.cards.length, 0), closedIt = m.cards.length + added >= 7;
     const worth = (G.clean - B.clean) * 500 + (G.dirty - B.dirty) * 300 + (G.seq - B.seq) * 1500 + (B.caught - G.caught) * 600; // canasta points the closing brought
     if (!closedIt && goodMelded.some(c => close[0].cards.includes(c)) && worth >= 60)
       R.push({ w: 90, k: 'missedCanasta', cards: close[0].cards, rank: m.type === 'set' ? m.rank : null, seq: m.type === 'seq', n: m.cards.length, clean: m.type === 'set' && !E.countWild([...m.cards, ...close[0].cards]) });
@@ -670,13 +672,16 @@ function turnWhy(s, p, o, acts, close) {
 }
 // ---------- concrete reasons, the kind a player can learn from ----------
 // Each reason is a fact about this table, checked against what the simulations showed.
+// Copies of a rank in other players' hands: never seen, or seen when someone took them from the pile.
+const outThere = (v, u, r) => u.rk[r] + [1, 2, 3].reduce((t, d) => t + v.known[(v.seat + d) & 3].filter(c => RANK[c] === r).length, 0);
 function safeWhy(v, p, u, c, next) {
   if (isBlack3(c)) return { k: 'black3' };
   if (isWild(c)) return { k: 'freeze', need: 3 + E.countWild(v.pile) };
   const r = RANK[c];
   const d = v.discards[next], i = d.lastIndexOf(r); if (i >= 0 && d.length - i <= 3) return { k: 'theyThrew', rank: r };
-  const q = v.passed[next].find(x => x.r === r && v.turns - x.turn <= 8); if (q) return { k: 'theyPassed', rank: r };
-  const seen = 8 - u.rk[r] - p.nat[r].length; if (seen >= 4) return { k: 'seen', rank: r, seen };
+  // passing says "no pair" only if a plain pair was enough and they had already laid down (so the minimum was no obstacle)
+  const q = v.passed[next].find(x => x.r === r && v.turns - x.turn <= 8 && x.need === 2 && x.open); if (q) return { k: 'theyPassed', rank: r };
+  const out = outThere(v, u, r); if (out <= 2) return { k: 'seen', rank: r, out }; // copies still out there, in any hand: what a pair depends on
   return null;
 }
 function coachWhy(v, p, o) {
@@ -695,7 +700,7 @@ function coachWhy(v, p, o) {
       if (kn >= need && feeds >= 0.3) R.push({ w: 90, k: 'knownPair', rank: r, n: kn, who: next, pile: v.pile.length + 1, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
       else if (feeds >= 0.15 && v.pile.length >= 5) {
         const seen = 8 - u.rk[r] - p.nat[r].length;
-        if (seen <= 4) R.push({ w: 70, k: 'liveRank', rank: r, seen, unseen: u.rk[r], who: next, pile: v.pile.length, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
+        if (outThere(v, u, r) >= 3) R.push({ w: 70, k: 'liveRank', rank: r, seen, unseen: outThere(v, u, r), who: next, pile: v.pile.length + 1, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
       }
       const fit = p.sets[r] || p.seqs.some(m => m.cards.length < 7 && m.suit === SUIT[bc] && seqEnds(m).includes(r));
       const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);
@@ -706,6 +711,12 @@ function coachWhy(v, p, o) {
       }
     }
     if (bc != null && isWild(bc) && v.pile.length < 6) R.push({ w: 55, k: 'wastedWild', card: bc, pile: v.pile.length });
+    if (!R.length && worse && bc != null && gc != null) { // no rule of thumb fits: say what the simulations saw
+      const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);
+      if (B.took - G.took >= 0.12 && v.pile.length >= 3) R.push({ w: 20, k: 'simTake', card: bc, gc, a: Math.round(B.took * 100), b: Math.round(G.took * 100), who: next, pile: v.pile.length + 1 });
+      else if (cans >= 0.15) R.push({ w: 20, k: 'simCans', card: bc, gc, a: Math.round((B.clean + B.dirty + B.seq) * 100), b: Math.round((G.clean + G.dirty + G.seq) * 100) });
+      else if (G.weOut - B.weOut >= 0.12) R.push({ w: 20, k: 'simOut', card: bc, gc, a: Math.round(B.weOut * 100), b: Math.round(G.weOut * 100) });
+    }
     if (!worse && gc != null) { // a good throw: say what made it safe
       const sw = safeWhy(v, p, u, gc, next);
       if (sw && B.took - G.took >= 0.15) R.push({ w: 65, k: 'safeThrow', safe: sw, card: gc, risky: bc, pile: v.pile.length + 1, who: next });
@@ -742,12 +753,21 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
   while (Date.now() < end && !(k >= 1 && stopped()) && k < 3000) {
     const base = sample(v), row = new Float64Array(n); k++;
     for (let i = 0; i < n; i++) {
-      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: -5000, st: null }; }
+      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
       row[i] = r.x; if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
     }
     xs.push(...row);
   }
   return { kind, cands, n, k, xs, stats };
+}
+// When the quick verdict is not clear: keep studying only the person's move and the two best-looking others
+// (a sample then costs 3 simulations instead of one per card in hand, so the answer gets sure much sooner).
+export function focusCands(pre, a) {
+  if (!pre || pre.kind !== 'discard' || a.type !== 'discard') return null;
+  const { cands, n, k, xs } = pre, me = cands.findIndex(c => c[0].type === 'discard' && cardKey(c[0].card) === cardKey(a.card)); if (me < 0) return null;
+  const mean = i => { let t = 0; for (let j = 0; j < k; j++) t += xs[j * n + i]; return t / k; };
+  const others = [...Array(n).keys()].filter(i => i !== me).sort((x, y) => mean(y) - mean(x)).slice(0, 2);
+  return others.length ? [cands[me], ...others.map(i => cands[i])] : null;
 }
 // The verdict for what the person actually did, from the study above.
 export function coachPick(v, pre, a, minSamples = 25) {
@@ -765,7 +785,7 @@ export function coachPick(v, pre, a, minSamples = 25) {
   if (best !== me) { const d = diff(best, me, meas); if (d.m <= 0) return null; Object.assign(out, { verdict: 'worse', gain: Math.round(d.m), se: Math.round(d.se), best: { a: cands[best][cands[best].length - 1], st: avg(best) } }); }
   else { // the person picked the best: compare with the runner-up
     let sec = -1, sd = null; for (let i = 0; i < n; i++) if (i !== me) { const d = diff(me, i, pick); if (!sd || d.m < sd.m) { sd = d; sec = i; } }
-    if (sec < 0) return null; sd = diff(me, sec, meas);
+    if (sec < 0) return null; sd = diff(me, sec, meas); if (sd.m <= 0) return null;
     Object.assign(out, { verdict: 'best', gain: Math.round(sd.m), se: Math.round(sd.se), best: { a: cands[sec][cands[sec].length - 1], st: avg(sec) } });
   }
   const p = prep(v); out.why = coachWhy(v, p, out);

@@ -647,7 +647,7 @@ function whyText(w, x) {
     case 'safeThrow': if (x.after) return `${small(w.card)} נראה בטוח (${safeText(w.safe, who)}), אבל הפעם ${who} לקח איתו את הערמה. גם מהלך טוב לא תמיד מצליח.`;
       return `${small(w.card)} היה בטוח: ${safeText(w.safe, who)}.${w.risky != null ? ` ${small(w.risky)} היה עלול לתת ל${who} ערמה של ${w.pile} קלפים.` : ''}`;
     case 'simTake': return `בהדמיות של המשך הסיבוב, אחרי ${small(w.card)} ${who} לקח את הערמה (${w.pile} קלפים) ב-${w.a}% מהמקרים, ואחרי ${small(w.gc)} רק ב-${w.b}%.`;
-    case 'simCans': return `בהדמיות של המשך הסיבוב, כשזורקים ${small(w.gc)} אתם סוגרים עד סוף הסיבוב בממוצע ${(w.b / 100).toFixed(1)} קנסטות, ואחרי ${small(w.card)} רק ${(w.a / 100).toFixed(1)}.`;
+    case 'simCans': return `בהדמיות של המשך הסיבוב, כשזורקים ${small(w.gc)} אתם סוגרים בממוצע ${(w.b / 100).toFixed(1)} קנסטות, ואחרי ${small(w.card)} רק ${(w.a / 100).toFixed(1)}.`;
     case 'simOut': return `בהדמיות של המשך הסיבוב, כשזורקים ${small(w.gc)} אתם יוצאים ראשונים ב-${w.b}% מהמקרים, מול ${w.a}% אחרי ${small(w.card)}.`;
     default: return '';
   }

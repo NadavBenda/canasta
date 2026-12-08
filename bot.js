@@ -511,17 +511,31 @@ export function explain(v, a, recs = []) {
 // Besides the score we count plain events: did the next player take the pile, did we close a canasta,
 // who went out, were we caught without a canasta, how much was left in our hands.
 function canCount(ms) { const c = { clean: 0, dirty: 0, seq: 0 }; for (const m of ms) if (m.cards.length >= 7) c[m.type === 'seq' ? 'seq' : E.countWild(m.cards) ? 'dirty' : 'clean']++; return c; }
-function rolloutStats(g, seat, acts, P) {
+// What a mid-round position is worth: the running total plus the predicted rest of the round.
+// A ridge regression on table features, trained on 76k positions from self-play (test R² 0.32; "score if it ended now" alone: 0.25).
+const VW = [8.106805139248039e-11,81.35703358322266,123.33177008725157,76.43453874706827,-76.43453874708423,177.67551455872726,-177.6755145587121,1564.6331122939744,-1564.633112294051,122.80903068299635,-122.80903068299662,83.20058596302874,-83.20058596303018,25.831536655477457,-1.7287234330060365e-13,-187.3028408494241,187.3028408494253,90.50692252887609,-90.50692252887686,-274.69976139768033,274.699761397679,245.52220490454135,-245.52220490456773];
+function posFeats(g, T) {
+  const O = 1 - T, a = E.scoreTeam(g, T, -1), b = E.scoreTeam(g, O, -1);
+  const hands = t => [g.hands[t], g.hands[t + 2]], hn = t => hands(t).reduce((n, h) => n + h.length, 0), hv = t => hands(t).reduce((n, h) => n + E.sumVal(h), 0);
+  const wild = t => hands(t).reduce((n, h) => n + h.filter(isWild).length, 0), can = t => g.melds[t].filter(m => m.cards.length >= 7).length;
+  const near = t => g.melds[t].filter(m => m.cards.length >= 5 && m.cards.length < 7).length, open = t => (g.melds[t].length ? 1 : 0), hasCan = t => (can(t) ? 1 : 0);
+  const minH = t => Math.min(...hands(t).map(h => h.length)), nextT = (g.turn & 1) === T ? 1 : -1, Pn = g.pile.length;
+  return [1, (a.total - b.total) / 100, can(T) - can(O), hn(T) / 10, hn(O) / 10, hv(T) / 100, hv(O) / 100, open(T), open(O), near(T), near(O), wild(T), wild(O), Pn * nextT / 10, g.stock.length / 10,
+    hasCan(T), hasCan(O), hasCan(O) * hv(T) / 100, hasCan(T) * hv(O) / 100, hasCan(O) * (minH(O) <= 3 ? 1 : 0), hasCan(T) * (minH(T) <= 3 ? 1 : 0), (1 - open(T)) * hv(T) / 100, (1 - open(O)) * hv(O) / 100];
+}
+const posValue = (g, T) => value(g, T) + posFeats(g, T).reduce((s, x, i) => s + x * VW[i], 0);
+// horizon: stop after that many moves past the studied move and evaluate the position (null: play to the end of the round)
+function rolloutStats(g, seat, acts, P, horizon = null) {
   const team = seat & 1, next = (seat + 1) & 3, before = canCount(g.melds[team]), t0 = g.turns;
   const st = { took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 };
-  let a = null, guard = 0, nextSeen = false;
+  let a = null, guard = 0, nextSeen = false, moves = -1;
   for (let j = 0; j < acts.length - 1; j++) E.act(g, seat, acts[j]);
   a = acts[acts.length - 1];
   while (true) {
     if (a) {
       if (!nextSeen && g.turn === next && g.phase === 'draw') { nextSeen = true; if (a.type === 'take') { st.took = 1; st.pile = g.pile.length; } }
       if (a.type === 'take' && (g.turn & 1) === team) st.weTook++;
-      E.act(g, g.turn, a); a = null;
+      E.act(g, g.turn, a); a = null; moves++;
     }
     if (g.phase === 'roundEnd' || g.phase === 'gameOver') {
       const r = g.result, after = canCount(g.melds[team]);
@@ -529,6 +543,11 @@ function rolloutStats(g, seat, acts, P) {
       if (r.out >= 0) (r.out & 1) === team ? (st.weOut = 1) : (st.oppOut = 1);
       st.caught = r.teams[team].canasta ? 0 : 1; st.hand = r.teams[team].hand; st.turns = g.turns - t0;
       return { x: value(g, team), st };
+    }
+    if (horizon != null && moves >= horizon) { // cut short: what is known so far, and the evaluated position
+      const after = canCount(g.melds[team]); st.clean = after.clean - before.clean; st.dirty = after.dirty - before.dirty; st.seq = after.seq - before.seq;
+      st.caught = E.hasCanasta(g.melds[team]) ? 0 : 1; st.hand = [g.hands[team], g.hands[team + 2]].reduce((n, h) => n + E.sumVal(h), 0); st.turns = g.turns - t0;
+      return { x: posValue(g, team), st };
     }
     if (++guard > 900) return { x: cutValue(g, team), st };
     a = decide(E.view(g, g.turn), P);
@@ -552,14 +571,14 @@ function coachCands(v, a, P, p) {
   return { kind: 'discard', cands };
 }
 // Play every candidate (a list of actions) to the end of the round on the same random deals.
-function runCands(v, cands, budget, P, stopped) {
+function runCands(v, cands, budget, P, stopped, h = null) {
   const n = cands.length, sum = new Float64Array(n), sq = new Float64Array(n), stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
   const half = [0, 1].map(() => ({ sum: new Float64Array(n), sq: new Float64Array(n), k: 0 })); // even samples choose, odd ones measure
   const t0 = Date.now(), end = t0 + budget; let k = 0;
   while ((CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 20 && Date.now() - t0 > 2500 && stopped())) && k < 4000) {
     const base = sample(v); let x0 = 0; k++; half[k & 1].k++;
     for (let i = 0; i < n; i++) {
-      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
+      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P, h); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
       if (i === 0) x0 = r.x; const d = r.x - x0; sum[i] += d; sq[i] += d * d; half[k & 1].sum[i] += d; half[k & 1].sq[i] += d * d;
       if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
     }
@@ -626,7 +645,7 @@ export function coachEval(v, a, budget = 900, P = DEFAULTS, stopped = () => fals
   const turnToo = a.type === 'discard' && s && s.hand && v.hand.length > 1;
   const c = extra?.turnOnly ? null : extra?.focus ? { kind: extra.kind, cands: extra.focus } : coachCands(v, a, P, p);
   if (c && c.cands.length >= 2) {
-    const r = runCands(v, c.cands, turnToo ? budget / 2 : budget, P, stopped);
+    const r = runCands(v, c.cands, turnToo ? budget / 2 : budget, P, stopped, c.kind === 'discard' ? RACE.h : null);
     if (r) {
       Object.assign(r, { kind: c.kind, pile: v.pile.length, next: (v.seat + 1) & 3 });
       r.why = coachWhy(v, p, r);
@@ -759,12 +778,12 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
     const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]);
   }
   const n = cands.length, xs = [], stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 })), cnt = new Array(n).fill(0);
-  const bases = []; let alive = [...Array(n).keys()];
+  const bases = [], h = kind === 'discard' ? RACE.h : null; let alive = [...Array(n).keys()];
   const end = Date.now() + budget; let k = 0;
   while (Date.now() < end && !(k >= 1 && stopped()) && k < 3000) {
     const base = sample(v), row = new Float64Array(n).fill(NaN); k++; bases.push(base);
     for (const i of alive) {
-      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
+      let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P, h); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
       row[i] = r.x; cnt[i]++; if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
     }
     xs.push(...row);
@@ -777,15 +796,17 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
       alive = keep.length >= 2 ? keep : alive;
     }
   }
-  return { kind, cands, n, k, xs, stats, cnt, alive, _bases: bases };
+  return { kind, cands, n, k, xs, stats, cnt, alive, h, _bases: bases };
 }
 // Calibrated offline on 75 decision points x 800 deals (z=1.5 after 30: about 1.6x more bad throws caught at ~2 s, same false-alarm rate).
-export const RACE = { z: 1.5, m0: 30 };
+// h: throws are judged on simulations cut 24 moves after the throw + the learned evaluation. Measured on 30 decision points x 6000 deals:
+// at 1 s of thinking 90% of bad throws caught vs 56% with full simulations, at the same false-alarm rate (tools/race).
+export const RACE = { z: 1.5, m0: 30, h: 24 };
 // Fill in one move on every stored deal where it was not played (the person picked a move the race had dropped).
 export function coachFill(pre, idx, P = DEFAULTS) {
-  const { v, cands, n, k, xs, stats, cnt, _bases: bases } = pre;
+  const { v, cands, n, k, xs, stats, cnt, h, _bases: bases } = pre;
   for (let j = 0; j < k; j++) if (Number.isNaN(xs[j * n + idx])) {
-    let r; try { r = rolloutStats(clone(bases[j]), v.seat, cands[idx], P); } catch (e) { if (!e.rule) throw e; r = { x: value(bases[j], v.seat & 1) - 5000, st: null }; }
+    let r; try { r = rolloutStats(clone(bases[j]), v.seat, cands[idx], P, h); } catch (e) { if (!e.rule) throw e; r = { x: value(bases[j], v.seat & 1) - 5000, st: null }; }
     xs[j * n + idx] = r.x; cnt[idx]++; if (r.st) for (const f in r.st) stats[idx][f] += r.st[f];
   }
   return { idx, col: Array.from({ length: k }, (_, j) => xs[j * n + idx]), st: stats[idx], cnt: cnt[idx] };
@@ -824,4 +845,4 @@ export function coachPick(v, pre, a, minSamples = 25) {
   out.snap = snapOf(v, { thrown: a.type === 'discard' ? a.card : null, better: out.verdict === 'worse' && out.best.a.type === 'discard' ? out.best.a.card : null });
   return out;
 }
-export const _internal = { sample: v => sample(v), clone: g => clone(g), rolloutStats: (g, s, a, P) => rolloutStats(g, s, a, P), cardKey: c => cardKey(c) };
+export const _internal = { sample: v => sample(v), clone: g => clone(g), rolloutStats: (g, s, a, P, h) => rolloutStats(g, s, a, P, h), cardKey: c => cardKey(c) };

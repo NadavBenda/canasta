@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 (async () => {
   const URL = process.argv[2] || 'http://127.0.0.1:8474', OUT = process.argv[3] || '/tmp', ROUNDS = +(process.argv[4] || 2);
   const b = await chromium.launch(); const errs = [], toasts = {};
-  const mk = async () => { const c = await b.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, locale: 'he-IL' }); await c.addInitScript(() => localStorage.setItem('throwMode', 'button')); const p = await c.newPage();
+  const mk = async () => { const c = await b.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, locale: 'he-IL' }); const p = await c.newPage();
     p.on('pageerror', e => errs.push(e.stack)); p.on('console', m => m.type() === 'error' && errs.push(m.text())); return p; };
   const A = await mk(), B = await mk();
   await A.goto(URL); await A.fill('#nm', 'נדב'); await A.waitForFunction(() => !document.body.innerText.includes('מתחבר')); await A.click('#new'); await A.waitForSelector('#share'); await A.screenshot({ path: OUT + '/lobby.png' });
@@ -42,7 +42,7 @@ const { chromium } = require('playwright');
         if (await p.$('#open:not([disabled])')) { await p.click('#open'); await calm(p); }
         await calm(p); if (await p.$('[data-st]')) { while (await p.$('[data-st]')) await p.click('[data-st]'); }
         await calm(p); const d = (await plan(p)).disc; await tap(d); if (acts % 20 === 7) await p.screenshot({ path: OUT + '/play.png' });
-        await p.click('#bDisc', { timeout: 2000 }).catch(e => console.log('disc', e.message.slice(0, 80))); await calm(p);
+        await p.click('#pile', { timeout: 2000 }).catch(e => console.log('disc', e.message.slice(0, 80))); await calm(p);
         if ((await state(p)).game.turn === s.seat && (await state(p)).game.phase === 'play') console.log('stuck?', await p.textContent('#toast'), q.n);
       }
     }

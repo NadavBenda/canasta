@@ -31,9 +31,9 @@ const OUT = process.argv[2], PORT = 8483, id = (r, s, d = 0) => d * 52 + s * 13 
   const b = await chromium.launch(); let fail = 0; const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) fail++; };
   try {
     const c = await b.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-    await c.addInitScript(() => { localStorage.setItem('pid', 'tester'); localStorage.setItem('coachLvl', 'chatty'); localStorage.setItem('throwMode', 'button'); });
+    await c.addInitScript(() => { localStorage.setItem('pid', 'tester'); localStorage.setItem('coachLvl', 'chatty'); });
     const p = await c.newPage(); await p.goto('http://127.0.0.1:' + PORT + '/g/aaaaa'); await p.waitForSelector('.hand .card'); await p.waitForTimeout(400);
-    await p.click('[data-c="' + id(13, 0) + '"]', { position: { x: 6, y: 8 } }); await p.click('#bDisc');
+    await p.click('[data-c="' + id(13, 0) + '"]', { position: { x: 6, y: 8 } }); await p.click('#pile');
     const shown = await p.waitForSelector('#coachN', { timeout: 9000 }).then(() => true, () => false);
     const text = shown ? await p.textContent('#coachN') : '';
     console.log('     note:', text.replace(/\s+/g, ' ').trim());

@@ -12,8 +12,7 @@ let code = (location.pathname.match(/^\/g\/([a-z0-9]+)/i) || [])[1] || null, nam
 let ws, st = null, queue = [], busy = false, sel = new Set(), staged = [], sortBy = store.get('sort') || 'rank', online = false, seenEnd = null, ver = null;
 let review = false, coachSeen = new Set(), coachFor = null, coachNote = null, coachLvl = store.get('coachLvl') || (store.get('coach') === '0' ? 'off' : 'key');
 let flash = new Set(), marks = {}, marksKey = '', sent = false, turnKey = null;
-let lpAt = 0, throwMode = store.get('throwMode') || 'pile', lastTap = {}, drag = null;
-const THROW = { pile: 'בוחרים קלף ומקישים על הערמה', double: 'הקשה כפולה על הקלף', drag: 'גוררים את הקלף לערמה', button: 'כפתור "לזרוק"' };
+let lpAt = 0, drag = null; // throwing: choose a card and tap the pile, or drag a card onto the pile (always both)
 
 function connect() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
@@ -315,7 +314,8 @@ function renderGame() {
   const ready = staged.length && !trial(pileSt ? 'take' : 'meld', stagedOps());
   const selA = [...sel], targets = me >= 0 && !isEnd && opened ? g.melds[team].filter(m => selA.length && fits(m, selA)).map(m => m.id) : [];
   const offTurn = !isEnd && !st.seats[g.turn]?.bot && !st.seats[g.turn]?.auto && !st.seats[g.turn]?.online && g.turn !== me;
-  const status = me < 0 ? 'צפייה בלבד' : drawP ? (pileSt ? 'מוסיפים סדרות מהיד עד למינימום ואז לוקחים' : 'התור שלך: לקיחה מהקופה או מהערמה')
+  const pickN = pileSt ? pileSt.cards.filter(c => !isWild(c)).length : 0, needN = 2 + g.pileWild;
+  const status = me < 0 ? 'צפייה בלבד' : drawP ? (pileSt ? (pickN < needN ? `בוחרים ${rk(RANK[g.pileTop])} מהיד (עוד ${needN - pickN}) ומקישים על הערמה` : opened ? 'אפשר להוסיף עוד, ואז "לקחת ולרדת"' : 'מוסיפים סדרות מהיד עד למינימום ואז לוקחים') : 'התור שלך: לקיחה מהקופה או מהערמה')
     : offTurn ? `התור של ${esc(N(g.turn))} 💤 <button id="autoT" class="mini">לתת למחשב לשחק</button>` : playP ? (opened ? 'התור שלך: הורדה (רשות) ואז זריקה' : `התור שלך · להורדה ראשונה ${min}`) : st.seats[g.turn]?.bot || st.seats[g.turn]?.auto ? `🤖 ${esc(N(g.turn))} חושב<span class="dots"></span>` : `התור של ${esc(N(g.turn))}`;
   const zone = (t, title, cls, empty) => `<div class="zone" data-zone="${t}"><h4><span class="r3">${red3(g.red3[t].length)}</span><span class="${cls}">${title}</span>${g.melds[t].length ? `<span class="pts">${fmt(tablePts(g.melds[t], g.red3[t].length))} על השולחן</span>` : `<span class="empty">${empty}</span>`}</h4>${g.melds[t].length ? `<div class="melds">${g.melds[t].map(m => meldHtml(m, t, t === team && targets.includes(m.id) ? 'target' : '', t === team ? `data-m="${m.id}"` : `data-info="${m.id}"`)).join('')}</div>` : ''}</div>`;
   app.innerHTML = `<div class="bar"><button id="menu">☰</button>${canFs() ? `<button id="fs" aria-label="מסך מלא">${IC.full}</button>` : ''}<div class="sc"><span class="us-c">אנחנו <b dir="ltr">${fmt(g.scores[team])}</b></span><span class="them-c">הם <b dir="ltr">${fmt(g.scores[them])}</b></span></div><span>סיבוב ${g.round}</span></div>
@@ -323,7 +323,7 @@ function renderGame() {
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>הקלפים שנשארו ביד</b>${[0, 1, 2, 3].map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>קופה ${g.stock}</span></div>
-  <div class="stack ${(canTake && !pileSt) || (playP && sel.size === 1 && throwMode !== 'button') ? 'hot' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${g.pileTop >= 0 ? face(g.pileTop) : '<div class="face slot"></div>'}<span>ערמה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}</span></div>
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${g.pileTop >= 0 ? face(g.pileTop) : '<div class="face slot"></div>'}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `ערמה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בערמה">${IC.eye}<span>הצצה</span></button>` : ''}
   <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${g.log.filter(e => e.t !== 'draw').slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
@@ -334,7 +334,7 @@ function renderGame() {
   <div class="hand">${rowsHtml.join('') || '<div class="row" style="height:74px"></div>'}</div>
   <div class="acts"><button class="sm" id="sort" aria-label="סידור"><b>${sortBy === 'rank' ? '7' : '♥'}</b><i>${sortBy === 'rank' ? 'מספר' : 'צורה'}</i></button><button class="sm ${sel.size ? 'lit' : ''}" id="mark" aria-label="סימון אישי">${IC.pin}<i>סימון</i></button>
   ${drawP ? `<button id="bDraw">${IC.deck} קופה</button><button id="bTake" class="${canTake && !pileSt ? '' : 'off'}" aria-disabled="${canTake && !pileSt ? 'false' : 'true'}">${IC.take} ערמה</button>${sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : ''}`
-      : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? (throwMode === 'button' ? `<button id="bDisc">${IC.trash} לזרוק ${small([...sel][0])}</button>` : `<span class="hint">${{ pile: 'הקישו על הערמה כדי לזרוק', double: 'הקשה כפולה על קלף זורקת אותו. גם הקשה על הערמה זורקת', drag: 'גוררים קלף לערמה, או מקישים על הערמה' }[throwMode]} ${small([...sel][0])}</span>`) : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'בוחרים קלף לזריקה, או קלפים להורדה' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
+      : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<span class="hint">הקישו על הערמה (או גררו אליה) כדי לזרוק ${small([...sel][0])}</span>` : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'בוחרים קלף וזורקים על הערמה (או גוררים אליה), או בוחרים קלפים להורדה' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
   const sc = $('.scroll'); fitHand(sc, rows, per, W);
   // Cascade spacing: as roomy as the screen allows. Closed canastas follow, so they stay as tall as six cards.
   for (const o of [17, 15, 13, 11.5, 10]) { sc.style.setProperty('--o', o + 'px'); sizeClosed(sc, g, o); if (sc.scrollHeight <= sc.clientHeight + 1) break; }
@@ -342,20 +342,19 @@ function renderGame() {
   const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
   app.querySelectorAll('[data-c]').forEach(e => {
     let t = null; const stop = () => { clearTimeout(t); t = null; };
-    e.onpointerdown = ev => { stop(); if (throwMode === 'drag' && playP) { drag = { c: +e.dataset.c, x: ev.clientX, y: ev.clientY, el: e, ghost: null }; try { e.setPointerCapture(ev.pointerId); } catch {} }
+    e.onpointerdown = ev => { stop(); if (playP) { drag = { c: +e.dataset.c, x: ev.clientX, y: ev.clientY, el: e, ghost: null }; try { e.setPointerCapture(ev.pointerId); } catch {} }
       t = setTimeout(() => { // a long press picks every card of that rank
       t = null; const c = +e.dataset.c; if (isWild(c)) return; lpAt = Date.now();
       const same = hand.filter(x => !isWild(x) && RANK[x] === RANK[c]), all = same.every(x => sel.has(x));
       same.forEach(x => (all ? sel.delete(x) : sel.add(x))); if (opt.vib) navigator.vibrate?.(15); render(); }, 450); };
-    e.onpointerup = e.onpointercancel = stop; e.onpointerleave = () => { if (!drag?.ghost) stop(); }; e.oncontextmenu = ev => ev.preventDefault();
+    e.onpointerup = e.onpointercancel = () => { stop(); if (drag && !drag.ghost) drag = null; }; e.onpointerleave = () => { if (!drag?.ghost) stop(); }; e.oncontextmenu = ev => ev.preventDefault();
     e.onpointermove = ev => { if (drag && drag.el === e) dragMove(ev, stop); };
-    e.onclick = () => { if (Date.now() - lpAt < 400) return; const c = +e.dataset.c;
-      if (throwMode === 'double' && playP && lastTap.c === c && Date.now() - lastTap.t < 380) { lastTap = {}; return throwCard(c); } // double tap throws
-      lastTap = { c, t: Date.now() }; sel.has(c) ? sel.delete(c) : sel.add(c); render(); };
+    e.onclick = () => { if (Date.now() - lpAt < 400) return; const c = +e.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); render(); };
   });
   app.querySelectorAll('[data-m]').forEach(e => (e.onclick = () => { const id = +e.dataset.m; if (sel.size && !isEnd) { if (playP) return addTo(id); const tm = g.melds[team].find(m => m.id === id), pre = staged.find(s => s.to === id)?.cards ?? []; return fits(tm, [...pre, ...sel]) ? stageTo(id, [...sel]) : toast('הקלפים לא מתאימים לסדרה הזו'); } showMeld(g.melds[team].find(m => m.id === id)); }));
   app.querySelectorAll('[data-info]').forEach(e => (e.onclick = () => showMeld(g.melds[them].find(m => m.id === +e.dataset.info))));
   app.querySelectorAll('[data-st]').forEach(e => (e.onclick = () => { const s = staged[+e.dataset.st];
+    if (sel.size && s.pile) return addToPile(s);
     if (sel.size) { const q = [...groupCards(s), ...sel], tm = s.to != null && g.melds[team].find(x => x.id === s.to); if (tm ? !fits(tm, q) : !E.classify(q)) return toast(E.whyNot(q)); s.cards.push(...sel); sel.clear(); } else staged.splice(+e.dataset.st, 1); render(); }));
   app.querySelectorAll('[data-pl]').forEach(e => (e.onclick = () => { const i = +e.dataset.pl, s = st.seats[i]; if (!s.bot && !s.online && !s.auto && confirm(`לתת למחשב לשחק במקום ${s.name}?`)) send({ t: 'auto', seat: i, on: true });
     else if (me < 0 && s.bot && confirm('לשבת במקום המחשב?')) { name = prompt('השם שלך', name) || name || 'אורח'; store.set('name', name); send({ t: 'sit', seat: i, name }); } }));
@@ -367,8 +366,8 @@ function renderGame() {
   on('#replay', () => confirm('להתחיל את הסיבוב הזה מחדש? הנקודות שלו לא ייספרו.') && send({ t: 'restart' }));
   const doDraw = () => { if (!drawP) return; if (staged.some(s => s.pile)) return toast('קודם מבטלים את לקיחת הערמה (✕)'); sel.clear(); act({ type: 'draw' }); };
   on('#bDraw', doDraw); on('#stock', doDraw);
-  on('#bTake', () => { if (noTake) { play('error'); return toast(noTake); } if (!pileSt) takePile(); }); /* looks off, but a tap says why */ on('#pile', () => { if (playP && sel.size === 1) return throwCard([...sel][0]); if (!drawP) return; if (pileSt) { staged = staged.filter(s => !s.pile); return render(); } if (noTake) { play('error'); return toast(noTake); } takePile(); });
-  on('#bMeld', meldSelected); on('#bDisc', () => playP && throwCard([...sel][0])); on('#bUndo', () => send({ t: 'undo' }));
+  on('#bTake', () => { if (noTake) { play('error'); return toast(noTake); } if (!pileSt) takePile(); }); /* looks off, but a tap says why */ on('#pile', () => { if (playP && sel.size === 1) return throwCard([...sel][0]); if (!drawP) return; if (pileSt) { if (!sel.size) { staged = staged.filter(s => !s.pile); return render(); } return addToPile(pileSt); } if (noTake) { play('error'); return toast(noTake); } takePile(); });
+  on('#bMeld', meldSelected); on('#bUndo', () => send({ t: 'undo' }));
   on('#open', () => act({ type: pileSt ? 'take' : 'meld', ops: stagedOps() })); on('#unst', () => { staged = []; render(); });
   if (me >= 0 && st.seats[me].auto && !busy) send({ t: 'auto', seat: me, on: false });
   app.classList.toggle('reviewing', isEnd && review);
@@ -377,7 +376,13 @@ function renderGame() {
 const stagedOps = () => { const p = staged.find(s => s.pile); return [...(p ? [{ cards: p.cards }] : []), ...staged.filter(s => !s.pile).map(s => (s.to != null ? { to: s.to, cards: s.cards } : { cards: s.cards }))]; };
 // A wild on a closed clean canasta turns 500 into 300: ask first.
 const spoils = (m, cards) => m && m.type === 'set' && m.cards.length >= 7 && !m.cards.some(isWild) && cards.some(isWild) && !confirm('הג׳וקר יהפוך את הקנסטה האדומה לשחורה (500 ← 300, כלומר ‎-200). להמשיך?');
-// ---- throwing: the button, a tap on the pile, a double tap, or dragging the card onto the pile ----
+// Cards chosen to go with the top card of the pile: the same rank, or wilds.
+function addToPile(s) {
+  const top = st.game.pileTop, bad = [...sel].find(c => !isWild(c) && RANK[c] !== RANK[top]);
+  if (bad !== undefined) { play('error'); return toast(`לערמה מוסיפים רק ${rk(RANK[top])} או ג׳וקרים`); }
+  s.cards.push(...sel); sel.clear(); play('meld'); render();
+}
+// ---- throwing: a tap on the pile with one card chosen, or the button ----
 function throwCard(c) { if (busy) return; sel.clear(); act({ type: 'discard', card: c }); }
 function meldedNow(g, me) { // laid something down since drawing this turn (and not yet taken back)
   let i = g.log.length - 1, any = false;
@@ -390,7 +395,7 @@ function dragMove(ev, stopPress) {
     stopPress(); const r = d.el.getBoundingClientRect(); d.ghost = d.el.cloneNode(true); d.dx = d.x - r.left; d.dy = d.y - r.top;
     const src = d.el.querySelectorAll('canvas'); d.ghost.querySelectorAll('canvas').forEach((cv, i) => cv.getContext('2d').drawImage(src[i], 0, 0)); // the card art is painted, not copied by cloneNode
     Object.assign(d.ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', zIndex: 60, pointerEvents: 'none', opacity: .9, transform: 'scale(1.08)' });
-    document.body.appendChild(d.ghost); d.el.style.visibility = 'hidden';
+    document.body.appendChild(d.ghost); d.el.style.visibility = 'hidden'; $('#pile')?.classList.add('throw'); // the pile shows it is the place to throw
     d.el.onpointerup = d.el.onpointercancel = up => dragEnd(up);
   }
   d.ghost.style.left = ev.clientX - d.dx + 'px'; d.ghost.style.top = ev.clientY - d.dy + 'px';
@@ -463,8 +468,16 @@ function takePile() {
   const run = runFor(top);
   if (sel.size >= 6 && E.classify([top, ...sel])?.type === 'seq') return act({ type: 'take', ops: [{ cards: [...sel] }] });
   const m = matches();
-  if (cards.length < need) cards = m; // pressing the pile first is fine: fill in the matching cards
-  if (cards.length < need && run) return act({ type: 'take', ops: [{ cards: run }] });
+  if (cards.length < need) {
+    if (m.length < need && run) return act({ type: 'take', ops: [{ cards: run }] }); // only the rising canasta can take it
+    // a real choice (more matching cards than needed, wilds, or a run too): the person picks what goes with the top card
+    if (m.length > need || g.hand.some(isWild) || run) {
+      const pick = [...sel].filter(c => isWild(c) || RANK[c] === RANK[top]);
+      staged = [{ pile: true, cards: pick }, ...staged.filter(s => !s.pile)]; pick.forEach(c => sel.delete(c));
+      toast(`בוחרים מהיד ${rk(RANK[top])} (לפחות ${need}) ומקישים על הערמה`); return render();
+    }
+    cards = m; // exactly the cards needed: nothing to choose
+  }
   if (cards.length < need) return toast(`צריך ${need} קלפים תואמים מהיד`);
   let groups = [];
   if (others.length) {
@@ -548,10 +561,9 @@ function showHabits(m) {
 function showMenu() {
   const g = st.game, t = st.seat < 0 ? 0 : st.seat & 1, sw = (k, l) => `<button class="${opt[k] ? 'sec' : 'ghost'}" data-opt="${k}">${l}: ${opt[k] ? 'פועל' : 'כבוי'}</button>`;
   modal.innerHTML = `<div class="box"><h2>תפריט</h2><table><tr><th>סיבוב</th><th>אנחנו</th><th>הם</th></tr>${g.history.map((h, i) => `<tr><td>${i + 1}</td><td dir="ltr">${fmt(h.pts[t])}</td><td dir="ltr">${fmt(h.pts[1 - t])}</td></tr>`).join('')}</table>
-  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">זריקה: <select id="thr" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(THROW).map(([k, v]) => `<option value="${k}" ${throwMode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button>${st.seat >= 0 ? '<button id="hb" class="ghost">ההרגלים שלי</button>' : ''}</div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
+  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button>${st.seat >= 0 ? '<button id="hb" class="ghost">ההרגלים שלי</button>' : ''}</div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
   if ($('#nmv')) $('#nmv').onclick = askRename;
   $('#cso').onchange = e => { coachLvl = e.target.value; store.set('coachLvl', coachLvl); send({ t: 'coach', off: coachLvl === 'off' }); if (coachLvl === 'off') coachNote = null; showMenu(); };
-  $('#thr').onchange = e => { throwMode = e.target.value; store.set('throwMode', throwMode); };
   bindLevel(); close('#x'); $('#rl').onclick = showRules; if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
   modal.querySelectorAll('[data-opt]').forEach(b => (b.onclick = () => { setOpt(b.dataset.opt, !opt[b.dataset.opt]); if (opt.sound) play('turn'); showMenu(); }));
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };

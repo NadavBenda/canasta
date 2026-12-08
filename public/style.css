@@ -95,5 +95,11 @@ button.seat{color:#fff;background:#0003;font-weight:400}button.seat.picked{backg
 @media (orientation:landscape) and (max-height:480px){#turnPhone{display:flex;position:fixed;inset:0;z-index:99;background:#14532d;color:#fff;align-items:center;justify-content:center;font-size:22px;text-align:center;padding:20px}}
 .hab td,.hab th{font-size:12.5px;padding:3px 4px}.hab td:first-child{text-align:right}
 button.off{background:#777!important;color:#ddd!important;opacity:.55}
-#pile.over{outline:3px solid #f2c14e;transform:scale(1.08)}
+/* the pile as the place to throw: a red border running around it (taking the pile keeps the steady yellow ring) */
+@property --a{syntax:'<angle>';initial-value:0deg;inherits:false}
+.stack.throw{position:relative;background:#ff5a5a1f}
+.stack.throw::before{content:"";position:absolute;inset:-4px;border-radius:12px;padding:3px;pointer-events:none;background:conic-gradient(from var(--a),#ff4d4d 0 18%,#ff4d4d00 24% 44%,#ff4d4d 50% 68%,#ff4d4d00 74% 94%,#ff4d4d);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:runb 1.4s linear infinite}
+.stack.throw span{color:#ffb3b3;font-weight:700}
+@keyframes runb{to{--a:360deg}}
+#pile.over{transform:scale(1.1)}.stack.throw.over::before{animation-duration:.6s}
 .hand .card{touch-action:none}

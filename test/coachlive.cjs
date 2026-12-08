@@ -7,7 +7,7 @@ const OUT = process.argv[2], LVL = process.argv[3] || 'normal', PORT = 8484, thi
   const srv = spawn('node', ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT, DATA, PACE: '500', SAME: '500', BUDGET: '200' }, stdio: ['ignore', 'inherit', 'inherit'] });
   await new Promise(r => setTimeout(r, 1200));
   const b = await chromium.launch(), c = await b.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-  await c.addInitScript(l => { localStorage.setItem('coachLvl', l); localStorage.setItem('name', 'נדב'); localStorage.setItem('throwMode', 'button'); }, LVL);
+  await c.addInitScript(l => { localStorage.setItem('coachLvl', l); localStorage.setItem('name', 'נדב'); }, LVL);
   const p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('http://127.0.0.1:' + PORT); await p.waitForFunction(() => !document.body.innerText.includes('מתחבר'));
   await p.fill('#nm', 'נדב'); await p.click('#new'); await p.waitForSelector('#start'); await p.click('#start'); await p.waitForSelector('.hand .card');
@@ -24,7 +24,7 @@ const OUT = process.argv[2], LVL = process.argv[3] || 'normal', PORT = 8484, thi
       for (const c of h) if (!E.isWild(c) && !E.isThree(c)) (by[E.RANK[c]] ??= []).push(c);
       const pair = Object.values(by).find(x => x.length === 2); return pair ? pair[0] : h.slice().sort((a, b) => E.VAL[b] - E.VAL[a])[0]; });
     await p.waitForTimeout(think); // a person thinks before throwing
-    await p.click(`[data-c="${id}"]`, { position: { x: 6, y: 8 } }); await p.click('#bDisc'); turns++;
+    await p.click(`[data-c="${id}"]`, { position: { x: 6, y: 8 } }); await p.click('#pile'); turns++;
     const t1 = Date.now(); const n = await p.waitForSelector('#coachN', { timeout: 2500 }).then(() => Date.now() - t1, () => null);
     if (n != null) console.log('   note on screen', n, 'ms after the throw');
   }

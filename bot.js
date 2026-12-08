@@ -246,8 +246,14 @@ export function discardScores(v, P = DEFAULTS, p = prep(v), u = unseen(v)) {
       for (const m of p.seqs) if (m.suit === su && m.cards.length < 7) {
         const [lo, hi] = seqEnds(m);
         const gap = r < lo ? lo - r : r > hi ? r - hi : -1;
-        if (gap === 0 || r === lo || r === hi) sk = Math.max(sk, 120);
-        else if (gap === 1) sk = Math.max(sk, 60); else if (gap === 2) sk = Math.max(sk, 30);
+        if (gap === 0 || r === lo || r === hi) { sk = Math.max(sk, 120); continue; }
+        if (gap !== 1 && gap !== 2) continue;
+        if (P.gapCheck) { // a card past a gap is worth keeping only if the run can still reach it and stay within 7
+          if (Math.max(hi - 1, r) - Math.min(lo + 1, r) + 1 > 7) continue;
+          let alive = 9; for (let q = r < lo ? r + 1 : hi; q <= (r < lo ? lo : r - 1); q++) alive = Math.min(alive, u.sc[su * 15 + q] + v.hand.filter(x => SUIT[x] === su && RANK[x] === q).length * 9);
+          if (!alive) continue;
+          sk = Math.max(sk, (gap === 1 ? 60 : 30) * (alive >= 2 ? 1 : 0.6));
+        } else sk = Math.max(sk, gap === 1 ? 60 : 30);
       }
       keep += sk * P.seqKeep;
       if (danger) keep = keep * 0.4 - VAL[c] * 2;
@@ -665,7 +671,11 @@ function turnWhy(s, p, o, acts, close) {
     if (had >= 2 && gone >= had - 1 && had - gone < 2 && goodMelded.filter(c => RANK[c] === r).length <= had - 2 && G.weTook - B.weTook >= 0.08) { R.push({ w: 60, k: 'meldedPairAway', rank: r }); break; }
   }
   const oppCan = E.hasCanasta(s.melds[1 - p.team]), oppMin = Math.min(s.counts[(s.seat + 1) & 3], s.counts[(s.seat + 3) & 3]);
-  if (!melded.length && goodMelded.length >= 2 && oppCan && oppMin <= 4 && B.hand - G.hand >= 40) R.push({ w: 80, k: 'heldTooMuch', oppMin, pts: Math.round(B.hand - G.hand), cards: goodMelded.slice(0, 6) });
+  if (!melded.length && goodMelded.length >= 2 && oppCan && oppMin <= 4 && B.hand - G.hand >= 40) {
+    // every group of the better plan, and for a first meld the total against the minimum (a partial list looked short of it)
+    const groups = goodActs.filter(x => x.type === 'meld').flatMap(x => x.ops.map(op => op.cards));
+    R.push({ w: 80, k: 'heldTooMuch', oppMin, pts: Math.round(B.hand - G.hand), cards: goodMelded.slice(0, 6), groups, open: !p.opened, total: E.sumVal(goodMelded), min: E.RULES.minMeld(s.scores[p.team]) });
+  }
   if (!R.length) return null;
   R.sort((a, b) => b.w - a.w);
   return R.slice(0, 2);

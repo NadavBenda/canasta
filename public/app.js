@@ -289,13 +289,9 @@ function whyNoTake() { // null when taking the pile is possible
   const need = 2 + g.pileWild, m = g.hand.filter(c => RANK[c] === RANK[top]);
   if (m.length < need) return `צריך ${need} קלפים תואמים מהיד` + (g.pileWild ? ` (${g.pileWild} ג׳וקרים בערמה)` : '');
   const base = trial('take', [{ cards: m.slice(0, need) }], true); if (base) return base; // everything but the opening minimum
-  if (!g.melds[st.seat & 1].length) { // generous upper bound on what could be laid down with it
-    const min = E.RULES.minMeld(g.scores[st.seat & 1]), use = new Set([top, ...m]), w = g.hand.filter(isWild), by = {}, bs = [{}, {}, {}, {}];
-    for (const c of g.hand) if (!isWild(c) && !E.isThree(c)) { (by[RANK[c]] ??= []).push(c); bs[SUIT[c]][RANK[c]] = c; }
-    for (const r in by) if (by[r].length >= 3 || (by[r].length === 2 && w.length)) by[r].forEach(c => use.add(c));
-    for (const s of bs) for (const r in s) { const q = +r; for (let a = q - 2; a <= q; a++) if (s[a] !== undefined && s[a + 1] !== undefined && s[a + 2] !== undefined) use.add(s[r]); }
-    w.forEach(c => use.add(c)); const v = E.sumVal([...use]);
-    if (v < min) return `להורדה ראשונה צריך ${min}, ואפשר להגיע עם הערמה עד ${v}`;
+  if (!g.melds[st.seat & 1].length) { // the most a first meld with this pile can be worth (exact), against the minimum
+    const min = E.RULES.minMeld(g.scores[st.seat & 1]), best = E.maxOpen(g.hand, top, need), v = best ? best.value : 0;
+    if (v < min) return `להורדה ראשונה צריך ${min}, ועם הקלף העליון אפשר להגיע לכל היותר ל-${v}`;
   }
   return null;
 }
@@ -335,7 +331,7 @@ function renderGame() {
   ${coachNote && !isEnd && !(me >= 0 && g.turn === me) && (coachNote.shown = true) ? `<div class="coach" id="coachN"><b>${coachNote.verdict === 'best' ? '👍' : '💡'} המאמן</b> ${coachText(coachNote)}<span class="x">✕</span></div>` : ''}
   <div class="hand">${rowsHtml.join('') || '<div class="row" style="height:74px"></div>'}</div>
   <div class="acts"><button class="sm" id="sort" aria-label="סידור"><b>${sortBy === 'rank' ? '7' : '♥'}</b><i>${sortBy === 'rank' ? 'מספר' : 'צורה'}</i></button><button class="sm ${sel.size ? 'lit' : ''}" id="mark" aria-label="סימון אישי">${IC.pin}<i>סימון</i></button>
-  ${drawP ? `<button id="bDraw">${IC.deck} קופה</button><button id="bTake" ${canTake && !pileSt ? '' : 'disabled'}>${IC.take} ערמה</button>${sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : ''}`
+  ${drawP ? `<button id="bDraw">${IC.deck} קופה</button><button id="bTake" class="${canTake && !pileSt ? '' : 'off'}" aria-disabled="${canTake && !pileSt ? 'false' : 'true'}">${IC.take} ערמה</button>${sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : ''}`
       : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<button id="bDisc">${IC.trash} לזרוק ${small([...sel][0])}</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'בוחרים קלף לזריקה, או קלפים להורדה' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
   const sc = $('.scroll'); fitHand(sc, rows, per, W);
   // Cascade spacing: as roomy as the screen allows. Closed canastas follow, so they stay as tall as six cards.
@@ -365,7 +361,7 @@ function renderGame() {
   on('#replay', () => confirm('להתחיל את הסיבוב הזה מחדש? הנקודות שלו לא ייספרו.') && send({ t: 'restart' }));
   const doDraw = () => { if (!drawP) return; if (staged.some(s => s.pile)) return toast('קודם מבטלים את לקיחת הערמה (✕)'); sel.clear(); act({ type: 'draw' }); };
   on('#bDraw', doDraw); on('#stock', doDraw);
-  on('#bTake', takePile); on('#pile', () => { if (!drawP) return; if (pileSt) { staged = staged.filter(s => !s.pile); return render(); } if (noTake) { play('error'); return toast(noTake); } takePile(); });
+  on('#bTake', () => { if (noTake) { play('error'); return toast(noTake); } if (!pileSt) takePile(); }); /* looks off, but a tap says why */ on('#pile', () => { if (!drawP) return; if (pileSt) { staged = staged.filter(s => !s.pile); return render(); } if (noTake) { play('error'); return toast(noTake); } takePile(); });
   on('#bMeld', meldSelected); on('#bDisc', () => playP && act({ type: 'discard', card: [...sel][0] }));
   on('#open', () => act({ type: pileSt ? 'take' : 'meld', ops: stagedOps() })); on('#unst', () => { staged = []; render(); });
   if (me >= 0 && st.seats[me].auto && !busy) send({ t: 'auto', seat: me, on: false });
@@ -604,7 +600,7 @@ function whyText(w, x) {
     case 'junkTake': return `בערמה היו ${w.n} קלפים שכמעט לא מתאימים לכם. הם רק מנפחים את היד.`;
     case 'missedCanasta': return `יכולתם לסגור עכשיו קנסטה${w.clean ? ' אדומה' : ''} של ${w.seq ? 'הרצף' : pairOf(w.rank)} (להוסיף ${w.cards.map(small).join('')}).${w.clean ? ' אדומה שווה 500. כשמחכים, היא נוטה להיסגר אחר כך עם ג׳וקר, ואז היא שחורה ושווה 300.' : ' כשמחכים, היא עלולה לא להיסגר לפני שהם יוצאים.'}`;
     case 'meldedPairAway': return `השארת ביד פחות מזוג ${pairOf(w.rank)}. זוג ${pairOf(w.rank)} ביד הוא מה שמאפשר לקחת את הערמה כשמישהו זורק ${pairOf(w.rank)}.`;
-    case 'heldTooMuch': return `לאחד מהם נשארו ${w.oppMin} קלפים ויש להם קנסטה. השארתם ביד קלפים שאפשר היה להוריד (${w.cards.map(small).join('')}), ואם הם יוצאים הם נספרים לכם במינוס, בערך ${w.pts} נקודות.`;
+    case 'heldTooMuch': return `לאחד מהם נשארו ${w.oppMin} קלפים ויש להם קנסטה. ${w.groups ? `${w.open ? `אפשר היה לרדת: ${w.groups.map(g => g.map(small).join('')).join(' + ')} = ${w.total} נקודות (המינימום ${w.min})` : `אפשר היה להוריד ${w.groups.map(g => g.map(small).join('')).join(' + ')}`}` : `השארתם ביד קלפים שאפשר היה להוריד (${w.cards.map(small).join('')})`}, ואם הם יוצאים הם נספרים לכם במינוס, בערך ${w.pts} נקודות.`;
     case 'safeThrow': if (x.after) return `${small(w.card)} נראה בטוח (${safeText(w.safe, who)}), אבל הפעם ${who} לקח איתו את הערמה. גם מהלך טוב לא תמיד מצליח.`;
       return `${small(w.card)} היה בטוח: ${safeText(w.safe, who)}.${w.risky != null ? ` ${small(w.risky)} היה עלול לתת ל${who} ערמה של ${w.pile} קלפים.` : ''}`;
     case 'simTake': return `בהדמיות של המשך הסיבוב, אחרי ${small(w.card)} ${who} לקח את הערמה (${w.pile} קלפים) ב-${w.a}% מהמקרים, ואחרי ${small(w.gc)} רק ב-${w.b}%.`;

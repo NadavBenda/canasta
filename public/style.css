@@ -94,3 +94,4 @@ button.seat{color:#fff;background:#0003;font-weight:400}button.seat.picked{backg
 #turnPhone{display:none}
 @media (orientation:landscape) and (max-height:480px){#turnPhone{display:flex;position:fixed;inset:0;z-index:99;background:#14532d;color:#fff;align-items:center;justify-content:center;font-size:22px;text-align:center;padding:20px}}
 .hab td,.hab th{font-size:12.5px;padding:3px 4px}.hab td:first-child{text-align:right}
+button.off{background:#777!important;color:#ddd!important;opacity:.55}

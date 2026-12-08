@@ -128,3 +128,18 @@ test('round story: fed piles, wilds and fitting cards left in hand', async () =>
     s.seats.forEach((x, i) => assert.equal(x.wilds, g.result.hands[i].filter(E.isWild).length));
   }
 });
+test('the best first meld with the pile is exact: the engine accepts it at that value', () => {
+  let checked = 0;
+  for (let k = 0; k < 600; k++) {
+    const g = E.newGame(0); g.turn = 0; g.phase = 'draw'; g.melds = [[], []]; g.red3 = [[], []]; g.scores = [9000, 0];
+    const deck = [...Array(E.DECK).keys()].filter(c => !E.isRed3(c)); E.shuffle(deck);
+    const top = deck.find(c => !E.isWild(c) && !E.isThree(c)), rest = deck.filter(c => c !== top);
+    g.hands[0] = rest.slice(0, 11 + (k % 15)); g.pile = [rest[40], rest[41], top];
+    const m = E.maxOpen(g.hands[0], top, E.pileNeed(g.pile)); if (!m) continue;
+    const ops = [{ cards: m.groups[0].filter(c => c !== top) }, ...m.groups.slice(1).map(cards => ({ cards }))];
+    if (g.hands[0].length + 2 - ops.reduce((t, o) => t + o.cards.length, 0) < 2) continue;
+    let v; try { E.takePile(g, 0, ops); v = E.sumVal(g.melds[0].flatMap(x => x.cards)); } catch (e) { const x = /\(יש (\d+)\)/.exec(e.message); assert.ok(x, e.message); v = +x[1]; }
+    assert.equal(v, m.value); checked++;
+  }
+  assert.ok(checked > 100);
+});

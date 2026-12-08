@@ -18,6 +18,8 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   const rooms = {};
   for (const k of ['aaaaa', 'bbbbb', 'ccccc']) rooms[k] = make(k, { hand: hand.slice(), pile: pile.slice() });
   rooms.ddddd = make('ddddd', { hand: hand.slice(), pile: pile.slice(), scores: [3000, 0] }); // 120 needed: hopeless
+  // 90 needed. Pairs of Q, J and 10 and a single 2: a rough count says 110, but one wild completes only one pair, so at most 70
+  rooms.jjjjj = make('jjjjj', { hand: [id(9, 1), id(9, 0), id(12, 1), id(12, 0), id(11, 3), id(11, 2), id(10, 1), id(10, 3), id(2, 3), id(4, 0), id(6, 2), id(8, 3), id(13, 3)], pile: [id(5, 0), id(9, 2)], scores: [1600, 0] });
   rooms.eeeee = make('eeeee', { hand: hand.slice(), pile: [id(6, 0, 1), id(3, 0)] }); // black three on top
   rooms.fffff = make('fffff', { hand: hand.slice(), pile: [id(2, 1), id(6, 0, 1)] }); // a wild inside: three needed, two held
   rooms.ggggg = make('ggggg', { hand: hand.slice(), pile: pile.slice(), turns: 60, melds: [[{ id: 900, type: 'set', rank: 12, cards: [0, 1, 2, 3].flatMap(s => [id(12, s), id(12, s, 1)]).slice(0, 7) }, { id: 901, type: 'set', rank: 4, cards: [id(4, 0), id(4, 1), id(4, 2)] }, { id: 902, type: 'seq', suit: 1, cards: [5, 6, 7, 8, 9, 10, 11].map(r => id(r, 1, 1)) }], []] });
@@ -36,7 +38,7 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   const tap = async (p, cs) => { for (const c of cs) await p.click('[data-c="' + c + '"]', { position: { x: 6, y: 8 } }); };
   const mine = p => p.evaluate(() => { const g = window.__st().game; return { melds: g.melds[0].map(m => m.cards.length), phase: g.phase, turn: g.turn, n: g.hand.length, pile: g.pileCount }; });
   const K = [id(13, 0), id(13, 1), id(13, 2)], W = id(2, 0);
-  const en = async (p, s) => !!(await p.$(s + ':not([disabled])'));
+  const en = async (p, s) => !!(await p.$(s + ':not([disabled]):not(.off)'));
 
   let p = await page('aaaaa'); // pile first, then cards
   ok(await en(p, '#bTake'), 'take enabled although pair+top alone is only 15');
@@ -59,6 +61,8 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   await p.click('#unst'); await p.click('#bDraw'); await p.waitForTimeout(1500); s = await mine(p); ok(s.phase === 'play' && s.melds.length === 0, 'cancel and draw ' + JSON.stringify(s));
 
   p = await page('ddddd'); ok(!(await en(p, '#bTake')), 'take disabled when 120 is unreachable'); await p.click('#pile'); await p.waitForTimeout(100); console.log('     reason:', await p.textContent('#toast'));
+  p = await page('jjjjj'); ok(!(await en(p, '#bTake')), 'take off when the exact best first meld (70) is below 90');
+  await p.click('#bTake', { force: true }); await p.waitForTimeout(150); const why = await p.textContent('#toast'); ok(/90/.test(why) && /70/.test(why), 'tapping it says the most you can reach: ' + why);
   p = await page('eeeee'); ok(!(await en(p, '#bTake')), 'take disabled on black three');
   p = await page('fffff'); ok(!(await en(p, '#bTake')), 'take disabled with a wild in the pile and only a pair');
   p = await page('ggggg'); ok(await en(p, '#bTake'), 'opened team: take enabled'); ok((await p.$$('.badge')).length === 2, 'closed canastas carry a badge'); const tops = await p.$$eval('[data-zone="0"] .meld', e => e.map(x => [x.querySelectorAll('.mc').length, Math.round(x.querySelector('.stk').getBoundingClientRect().top), Math.round(x.querySelector('.stk').getBoundingClientRect().height)]));

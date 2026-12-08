@@ -322,3 +322,43 @@ export function roundStory(g) {
   });
   return { teams: T, seats, firstCan };
 }
+// The most a first meld can be worth when taking the pile: the top card with `need` matching naturals from the hand,
+// plus any sets and runs from the rest of the hand, wilds placed where they are worth most (fewer wilds than naturals, none in runs).
+// Exact (tries every choice of runs), so a pile that cannot open is never offered. Returns { value, groups } or null.
+export function maxOpen(hand, top, need) {
+  const R = RANK[top], wild = hand.filter(isWild).sort((a, b) => VAL[b] - VAL[a]);
+  const nat = hand.filter(c => !isWild(c) && !isThree(c));
+  if (nat.filter(c => RANK[c] === R).length < need) return null;
+  let best = null;
+  const finish = (rest, runs) => {
+    const by = {}; for (const c of rest) (by[RANK[c]] ??= []).push(c);
+    if ((by[R] || []).length < need) return;
+    const topG = [top, ...(by[R] || [])], sets = [topG], pairs = [];
+    for (const r in by) if (+r !== R) { const cs = by[r]; if (cs.length >= 3) sets.push(cs.slice()); else if (cs.length === 2) pairs.push(cs); }
+    pairs.sort((a, b) => sumVal(b) - sumVal(a));
+    const cap = sets.reduce((t, s) => t + s.length - 1, 0), base = sets.reduce((t, s) => t + sumVal(s), 0) + runs.reduce((t, s) => t + sumVal(s), 0);
+    for (let p = 0; p <= Math.min(pairs.length, wild.length); p++) {
+      const use = Math.min(wild.length, cap + p), v = base + sumVal(pairs.slice(0, p).flat()) + sumVal(wild.slice(0, use));
+      if (best && v <= best.value) continue;
+      // build the groups: one wild per activated pair, the rest wherever there is room
+      const gs = sets.map(s => s.slice()), ws = wild.slice(0, use), act = pairs.slice(0, p).map((q, i) => [...q, ws[ws.length - 1 - i]]);
+      let left = ws.slice(0, ws.length - p);
+      for (const s of gs) { const room = s.length - 1; s.push(...left.splice(0, room)); }
+      best = { value: v, groups: [...gs, ...act, ...runs.map(s => s.slice())] };
+    }
+  };
+  // every way to take runs (3 to 7 in a row, one suit, no wilds) out of the naturals, in a fixed order to avoid repeats
+  const rec = (rest, runs, from) => {
+    finish(rest, runs);
+    for (let s = 0; s < 4; s++) for (let lo = 4; lo <= 12; lo++) {
+      const key = s * 16 + lo; if (key < from) continue;
+      const seg = [];
+      for (let r = lo; r <= 14 && seg.length < 7; r++) {
+        const c = rest.find(x => SUIT[x] === s && RANK[x] === r && !seg.includes(x)); if (c === undefined) break; seg.push(c);
+        if (seg.length >= 3) rec(rest.filter(x => !seg.includes(x)), [...runs, seg.slice()], key);
+      }
+    }
+  };
+  rec(nat, [], 0);
+  return best;
+}

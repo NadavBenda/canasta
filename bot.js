@@ -361,13 +361,17 @@ function rollout(g, seat, first, P) {
 export const STATS = { calls: 0, samples: 0, changed: 0 };
 export const CFG = { z: 0.7, samples: 0, topD: 6, off: '' };
 let WHY = null, CTX = '';
+// "Bold" style: risk-seeking. Each simulated round result r is valued by an exponential utility (e^(λ·r/1000) − 1)·1000/λ:
+// convex everywhere, so a chance at a big round counts for more than its average. Simulated opponents keep the normal policy.
+const utility = (r, lam) => (Math.exp(lam * r / 1000) - 1) * 1000 / lam;
 function compare(v, cands, budget, P) {
   const n = cands.length; if (n === 1) return 0;
+  const RP = P.risk ? DEFAULTS : P, team = v.seat & 1;
   const sum = new Float64Array(n), sq = new Float64Array(n); let alive = []; for (let i = 1; i < n; i++) alive.push(i);
   const run = (base, i) => {
     const g = clone(base);
-    try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); return rollout(g, v.seat, acts[acts.length - 1], P); }
-    catch (e) { if (!e.rule) throw e; return value(base, v.seat & 1) - 5000; }
+    try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); const x = rollout(g, v.seat, acts[acts.length - 1], RP); return P.risk ? utility(x - value(base, team), P.risk) : x; }
+    catch (e) { if (!e.rule) throw e; return P.risk ? utility(-5000, P.risk) : value(base, v.seat & 1) - 5000; }
   };
   const end = Date.now() + budget; let k = 0;
   while (CFG.samples ? k < CFG.samples : Date.now() < end && k < 2000) {
@@ -391,6 +395,9 @@ const sameOps = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // A very good human memory instead of a perfect one. The bot keeps what matters to its own hand,
 // part of the rest, and forgets with time. Decided once per card (seeded), so a forgotten card stays forgotten.
 export const MEM = { rel: 0.9, relHalf: 24, other: 0.35, half: 8, cap: 6, lastThrows: 3, oldThrow: 0.7, passTurns: 8 };
+// memory profiles: human (easy, medium), good (hard: a little better), sharp (hard and bold: close to perfect), perfect (too hard)
+export const MEMS = { human: MEM, good: { rel: 0.95, relHalf: 40, other: 0.5, half: 14, cap: 8, lastThrows: 5, oldThrow: 0.85, passTurns: 12 },
+  sharp: { rel: 1, relHalf: 400, other: 0.9, half: 60, cap: 14, lastThrows: 12, oldThrow: 1, passTurns: 40 } };
 function coin(salt, a, b) { let x = Math.imul((a + 1) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 7, 0xc2b2ae35) ^ salt; x = Math.imul(x ^ (x >>> 16), 0x7feb352d); x ^= x >>> 15; return (x >>> 0) / 4294967296; }
 export function humanMemory(v, M = MEM) {
   if (!v.knownT) return v;
@@ -407,17 +414,20 @@ export function humanMemory(v, M = MEM) {
   const passed = v.passed.map(q => q.filter(x => v.turns - x.turn <= M.passTurns));
   return { ...v, known, discards, passed };
 }
-export function thinkWhy(v, budget, level = 'hard', memory = 'human') {
-  if (memory !== 'perfect') v = humanMemory(v);
+export function thinkWhy(v, budget, level = 'hard', memory = 'human', style = 'normal') {
+  if (memory !== 'perfect') v = humanMemory(v, MEMS[memory] || MEM);
   WHY = [];
   try {
-    // easy: weak parameters. medium: the plain heuristic. hard: full Monte-Carlo.
-    const a = level === 'easy' ? decide(v, EASY) : level === 'medium' ? decide(v) : think(v, budget);
+    // easy: weak parameters. medium: the plain heuristic. hard: full Monte-Carlo. bold: the same, leaning towards big rounds.
+    const b = style === 'bold' ? BOLD : {}, H = { ...DEFAULTS, ...b, risk: 0 };
+    const a = level === 'easy' ? decide(v, { ...EASY, ...b, risk: 0 }) : level === 'medium' ? decide(v, H) : think(v, budget, style === 'bold' ? { ...DEFAULTS, ...BOLD } : DEFAULTS);
     let why = [];
     try { why = explain(v, a, WHY); } catch (e) { console.error('explain', e); }
     return { a, why };
   } finally { WHY = null; }
 }
+// bold: goes out late when the other side already has a canasta, chases rising canastas, keeps wilds longer; at "hard" it also values outcomes risk-seekingly
+export const BOLD = { outAny: 0, outLead: 800, seqKeep: 1.8, wildKeep: 150, risk: 0.6 };
 export const EASY = { ...DEFAULTS, openWilds: 1, pileCard: 0, keepPairs: 1, seqKeep: 0.3, minTake: 3 };
 export function think(v, budget = 600, P = DEFAULTS) {
   const p = prep(v);
@@ -701,6 +711,36 @@ function turnWhy(s, p, o, acts, close) {
 }
 // ---------- concrete reasons, the kind a player can learn from ----------
 // Each reason is a fact about this table, checked against what the simulations showed.
+// ---------- facts from the table, to say WHY a move is better (not only that the simulations liked it) ----------
+// What everyone saw about one rank and one player: cards they took from the pile and still hold, their own recent throws of it,
+// passing on the pile when it was on top (with a plain pair enough), and how many copies can still be out there.
+function rankFacts(v, p, u, r, who) {
+  const kn = v.known[who].filter(c => !isWild(c) && RANK[c] === r), ago = t => Math.max(1, Math.round((v.turns - t) / 4));
+  const knownAgo = kn.length ? ago(Math.min(...kn.map(c => v.knownT?.[who]?.[c] ?? v.turns))) : null;
+  const d = v.discards[who], i = d.lastIndexOf(r), q = v.passed[who].filter(x => x.r === r && x.need === 2 && x.open).at(-1);
+  const theirs = v.melds[who & 1].find(m => m.type === 'set' && m.rank === r);
+  return { r, known: kn.length, knownAgo, threwAgo: i >= 0 ? d.length - i : null, threwEver: i >= 0, passedAgo: q ? ago(q.turn) : null,
+    out: outThere(v, u, r), mine: p.nat[r].length, theirSet: theirs ? theirs.cards.length : 0 };
+}
+// What a card does for its holder right now.
+function cardRole(v, p, c) {
+  if (isWild(c)) return { k: 'wild' };
+  if (isBlack3(c)) return { k: 'black3' };
+  const r = RANK[c], su = SUIT[c];
+  if (p.sets[r]) return { k: 'fitSet', r, n: p.sets[r].cards.length };
+  const sq = p.seqs.find(m => m.cards.length < 7 && m.suit === su && seqEnds(m).includes(r)); if (sq) return { k: 'fitSeq', n: sq.cards.length };
+  if (p.nat[r].length >= 2) return { k: 'pair', r, n: p.nat[r].length };
+  const near = v.hand.filter(x => x !== c && !isWild(x) && SUIT[x] === su && Math.abs(RANK[x] - r) <= 2 && RANK[x] !== r);
+  if (near.length >= 1) return { k: 'run', near };
+  return { k: 'single', r };
+}
+// Cards left in hand that do nothing yet (no pair, no table set or run, no run partner, not wild), after throwing one card.
+function deadAfter(v, p, thrown) {
+  const h = v.hand.filter(c => c !== thrown), cnt = {}; for (const c of h) if (!isWild(c)) cnt[RANK[c]] = (cnt[RANK[c]] || 0) + 1;
+  return h.filter(c => { if (isWild(c)) return false; if (isThree(c)) return true; const r = RANK[c];
+    if (p.sets[r] || cnt[r] >= 2) return false; if (p.seqs.some(m => m.cards.length < 7 && m.suit === SUIT[c] && seqEnds(m).includes(r))) return false;
+    return !h.some(x => x !== c && !isWild(x) && SUIT[x] === SUIT[c] && Math.abs(RANK[x] - r) <= 2 && RANK[x] !== r); }).length;
+}
 // Copies of a rank in other players' hands: never seen, or seen when someone took them from the pile.
 const outThere = (v, u, r) => u.rk[r] + [1, 2, 3].reduce((t, d) => t + v.known[(v.seat + d) & 3].filter(c => RANK[c] === r).length, 0);
 function safeWhy(v, p, u, c, next) {
@@ -726,10 +766,10 @@ function coachWhy(v, p, o) {
     if (bc != null && !isWild(bc) && !isThree(bc)) {
       const r = RANK[bc], need = 2 + E.countWild(v.pile), kn = v.known[next].filter(c => RANK[c] === r).length;
       const feeds = B.took - G.took;
-      if (kn >= need && feeds >= 0.3) R.push({ w: 90, k: 'knownPair', rank: r, n: kn, who: next, pile: v.pile.length + 1, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
+      if (kn >= need && feeds >= 0.3) R.push({ w: 90, k: 'knownPair', rank: r, n: kn, who: next, f: rankFacts(v, p, u, r, next), pile: v.pile.length + 1, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
       else if (feeds >= 0.15 && v.pile.length >= 5) {
         const seen = 8 - u.rk[r] - p.nat[r].length;
-        if (outThere(v, u, r) >= 3) R.push({ w: 70, k: 'liveRank', rank: r, seen, unseen: outThere(v, u, r), who: next, pile: v.pile.length + 1, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
+        if (outThere(v, u, r) >= 3) R.push({ w: 70, k: 'liveRank', rank: r, seen, unseen: outThere(v, u, r), f: rankFacts(v, p, u, r, next), fg: gc != null && !isWild(gc) && !isThree(gc) ? rankFacts(v, p, u, RANK[gc], next) : null, who: next, pile: v.pile.length + 1, kn, safe: gc != null ? safeWhy(v, p, u, gc, next) : null, gc });
       }
       const fit = p.sets[r] || p.seqs.some(m => m.cards.length < 7 && m.suit === SUIT[bc] && seqEnds(m).includes(r));
       const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);
@@ -742,9 +782,10 @@ function coachWhy(v, p, o) {
     if (bc != null && isWild(bc) && v.pile.length < 6) R.push({ w: 55, k: 'wastedWild', card: bc, pile: v.pile.length });
     if (!R.length && worse && bc != null && gc != null) { // no rule of thumb fits: say what the simulations saw
       const cans = (G.clean + G.dirty + G.seq) - (B.clean + B.dirty + B.seq);
-      if (B.took - G.took >= 0.12 && v.pile.length >= 3) R.push({ w: 20, k: 'simTake', card: bc, gc, a: Math.round(B.took * 100), b: Math.round(G.took * 100), who: next, pile: v.pile.length + 1 });
-      else if (cans >= 0.15) R.push({ w: 20, k: 'simCans', card: bc, gc, a: Math.round((B.clean + B.dirty + B.seq) * 100), b: Math.round((G.clean + G.dirty + G.seq) * 100) });
-      else if (G.weOut - B.weOut >= 0.12) R.push({ w: 20, k: 'simOut', card: bc, gc, a: Math.round(B.weOut * 100), b: Math.round(G.weOut * 100) });
+      const nat = c => !isWild(c) && !isThree(c);
+      if (B.took - G.took >= 0.12 && v.pile.length >= 3) R.push({ w: 20, k: 'simTake', card: bc, gc, who: next, fb: nat(bc) ? rankFacts(v, p, u, RANK[bc], next) : null, fg: nat(gc) ? rankFacts(v, p, u, RANK[gc], next) : null, sg: safeWhy(v, p, u, gc, next), a: Math.round(B.took * 100), b: Math.round(G.took * 100), who: next, pile: v.pile.length + 1 });
+      else if (cans >= 0.15) R.push({ w: 20, k: 'simCans', card: bc, gc, rb: cardRole(v, p, bc), rg: cardRole(v, p, gc), a: Math.round((B.clean + B.dirty + B.seq) * 100), b: Math.round((G.clean + G.dirty + G.seq) * 100) });
+      else if (G.weOut - B.weOut >= 0.12) R.push({ w: 20, k: 'simOut', card: bc, gc, db: deadAfter(v, p, bc), dg: deadAfter(v, p, gc), rb: cardRole(v, p, bc), a: Math.round(B.weOut * 100), b: Math.round(G.weOut * 100) });
     }
     if (!worse && gc != null) { // a good throw: say what made it safe
       const sw = safeWhy(v, p, u, gc, next);

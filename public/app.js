@@ -568,7 +568,7 @@ function showMenu() {
   modal.querySelectorAll('[data-opt]').forEach(b => (b.onclick = () => { setOpt(b.dataset.opt, !opt[b.dataset.opt]); if (opt.sound) play('turn'); showMenu(); }));
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };
 }
-const levelHtml = () => `<label style="display:flex;gap:8px;align-items:center;justify-content:center">רמת המחשב: <select id="lvl" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px">${[['easy', 'קל'], ['medium', 'בינוני'], ['hard', 'קשה'], ['expert', 'קשה מדי']].map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">הצצה בערמה והיסטוריה: <select id="hlp" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px"><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
+const levelHtml = () => `<label style="display:flex;gap:8px;align-items:center;justify-content:center">רמת המחשב: <select id="lvl" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px">${[['easy', 'קל'], ['medium', 'בינוני'], ['hard', 'קשה'], ['bold', 'קשה ושאפתני'], ['expert', 'קשה מדי']].map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', bold: 'כמו קשה, אבל הולך על סיבובים גדולים: מחכה עם היציאה, רודף אחרי קנסטה עולה ושומר ג׳וקרים. זוכר כמעט הכול, אז הוא בערך שקול לקשה, רק פרוע יותר.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">הצצה בערמה והיסטוריה: <select id="hlp" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px"><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
 const bindLevel = () => { const hp = $('#hlp'); if (hp) hp.onchange = () => send({ t: 'helpers', on: hp.value === 'on' }); const e = $('#lvl'); if (e) e.onchange = () => { send({ t: 'level', level: e.value }); st.level = e.value; if ($('#hm')) showMenu(); }; };
 const actText = a => (a.type === 'draw' ? 'לקחת מהקופה' : a.type === 'take' ? 'לקחת ערמה' : a.type === 'discard' ? 'לזרוק ' + mini(a.card) : 'להוריד ' + a.ops.map(o => o.cards.map(mini).join('')).join(' | '));
 // The computer's reasons, in a few sentences: only the moments that mattered this round.
@@ -629,26 +629,63 @@ function safeText(sf, who) {
     theyThrew: `${who} עצמו זרק ${rk(sf.rank)} לאחרונה, אז כנראה אין לו זוג`, theyPassed: `${who} ויתר על הערמה כשהיה בה ${rk(sf.rank)} למעלה`,
     seen: sf.out != null ? (sf.out ? `${rk(sf.rank)}: לכל היותר ${sf.out} בידיים של האחרים, אז קשה שיהיה לו זוג` : `אין עוד ${rk(sf.rank)} בידיים של אחרים`) : `כבר נראו ${sf.seen} מתוך 8 ${rk(sf.rank)}, אז קשה שיהיה לו זוג` }[sf.k] || '';
 }
+// ---- facts behind a verdict, in the words a player uses at the table ----
+const cardsLeft = n => (n === 1 ? 'לאחד מהם נשאר קלף אחד' : `לאחד מהם נשארו ${n} קלפים`);
+const ONE = { 11: 'נסיך', 12: 'מלכה', 13: 'מלך', 14: 'אס' }, one = r => (ONE[r] ? ONE[r] : `קלף ${r}`);
+const roundsAgo = n => (n <= 1 ? 'בסבב הקודם' : `לפני ${n} סבבים`), throwsAgo = n => (n <= 1 ? 'בזריקה האחרונה שלו' : `לפני ${n} זריקות שלו`);
+function riskFacts(f, who) { // why the next player may well hold a pair of this rank
+  if (!f) return '';
+  const o = [];
+  if (f.known >= 2) o.push(`${who} לקח ${rk(f.r)} מהערמה ${roundsAgo(f.knownAgo)} והם עדיין אצלו`);
+  else if (f.known === 1) o.push(`${who} לקח ${one(f.r)} מהערמה ${roundsAgo(f.knownAgo)} והוא עדיין אצלו, אז חסר לו רק עוד אחד`);
+  if (!f.threwEver && f.known < 2) o.push(`הוא לא זרק ${rk(f.r)} בכל הסיבוב`);
+  if (f.out >= 3 && f.known < 2) o.push(`בידיים של האחרים נשארו עד ${f.out} ${rk(f.r)}`);
+  return o.slice(0, 2).join(', ו');
+}
+function safeFacts(f, sg, who) { // why the other card was less likely to give it away
+  if (sg) return safeText(sg, who);
+  if (!f) return '';
+  if (f.threwAgo) return `${who} עצמו זרק ${rk(f.r)} ${throwsAgo(f.threwAgo)}`;
+  if (f.passedAgo) return `${who} ויתר על הערמה ${roundsAgo(f.passedAgo)} כש${one(f.r)} היה למעלה`;
+  if (f.out <= 2) return f.out ? `נשארו בחוץ רק ${f.out} ${rk(f.r)}` : `אין עוד ${rk(f.r)} בידיים של אחרים`;
+  return '';
+}
+function roleText(r) {
+  switch (r?.k) {
+    case 'wild': return 'ג׳וקר, שיכול לסגור קנסטה'; case 'black3': return '3 שחור, שאי אפשר להוריד';
+    case 'fitSet': return `מתאים לסדרת ${rkThe(r.r)} שלכם (${r.n} קלפים${r.n >= 5 ? ', קרובה לקנסטה' : ''})`;
+    case 'fitSeq': return `ממשיך את הרצף שלכם על השולחן (${r.n} קלפים)`;
+    case 'pair': return r.n >= 3 ? `חלק משלישיית ${rkThe(r.r)} ביד, שאפשר להוריד` : `חלק מזוג ${rkThe(r.r)} ביד`;
+    case 'run': return `חלק מרצף פוטנציאלי ביד (עם ${r.near.map(small).join('')})`;
+    case 'single': return 'קלף בודד שלא מתאים לשום דבר'; default: return '';
+  }
+}
 function whyText(w, x) {
   const who = esc(N(w.who ?? x.next)), threw = x.verdict === 'best' ? 'טוב שלא זרקת' : 'זרקת';
   switch (w.k) {
-    case 'knownPair': return `${who} לקח קודם מהערמה ${w.n === 2 ? 'שני' : w.n} ${rk(w.rank)}, ${x.verdict === 'best' ? `אז טוב שלא זרקת לו עוד אחד` : `אז קלף כזה נותן לו את הערמה (${w.pile} קלפים)`}.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח: ${safeText(w.safe, who)}.` : ''}`;
-    case 'liveRank': return `הערמה גדולה (${w.pile} קלפים), ו${rk(w.rank)} עוד "חיים": ${w.unseen != null ? `בידיים של האחרים יש עוד ${w.unseen}` : `נראו רק ${w.seen} מתוך 8`}, אז ייתכן של${who} יש זוג.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח יותר: ${safeText(w.safe, who)}.` : ''}`;
+    case 'knownPair': return `${who} לקח מהערמה ${w.f?.knownAgo ? roundsAgo(w.f.knownAgo) + ' ' : 'קודם '}${w.n === 2 ? 'שני' : w.n} ${rk(w.rank)} והם עדיין אצלו, ${x.verdict === 'best' ? `אז טוב שלא זרקת לו עוד אחד` : `אז קלף כזה נותן לו את הערמה (${w.pile} קלפים)`}.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח: ${safeText(w.safe, who)}.` : ''}`;
+    case 'liveRank': return `הערמה גדולה (${w.pile} קלפים), ו${rk(w.rank)} עוד "חיים"${w.f && (w.f.known === 1 || !w.f.threwEver) ? ` (${riskFacts({ ...w.f, out: 0 }, who)})` : ''}: ${w.unseen != null ? `בידיים של האחרים יש עוד ${w.unseen}` : `נראו רק ${w.seen} מתוך 8`}, אז ייתכן של${who} יש זוג.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח יותר: ${safeText(w.safe, who)}.` : ''}`;
     case 'ownFit': return x.verdict === 'best' ? `טוב ששמרת את ${small(w.card)}: הוא מתאים ל${w.seq ? 'רצף' : 'סדרת ' + rkThe(w.rank)} שלכם על השולחן.` : `${small(w.card)} מתאים ל${w.seq ? 'רצף' : 'סדרת ' + rkThe(w.rank)} שלכם על השולחן. עדיף להוריד אותו ${w.seq ? 'אליו' : 'אליה'} ולזרוק קלף אחר.`;
     case 'brokePair': return `${x.verdict === 'best' ? 'טוב ששמרת את ' : 'זרקת אחד מ'}זוג ${rkThe(w.rank)}. זוג ביד הוא מה שמאפשר לקחת את הערמה כשמישהו זורק ${pairOf(w.rank)}.`;
     case 'wastedWild': return `ג׳וקר שווה הרבה: הוא סוגר קנסטה. להקפיא בו ערמה של ${w.pile} קלפים זה בזבוז.`;
     case 'couldOut': return `יכולתם לצאת עכשיו${!w.oppCan ? ', ולהם עוד אין קנסטה, אז כל מה שהורידו היה נספר להם במינוס' : w.opp >= 10 ? `, ולהם ${w.opp} קלפים ביד שהיו נספרים במינוס` : ''}.`;
     case 'shouldTake': return `${x.verdict === 'best' ? 'טוב שלקחת את הערמה' : 'כדאי היה לקחת את הערמה'}: ${w.n} קלפים${w.wild ? `, כולל ${w.wild === 1 ? 'ג׳וקר' : w.wild + ' ג׳וקרים'}` : ''}${w.useful ? `, ${w.useful} מהם מתאימים לקלפים שלכם` : ''}.`;
-    case 'lateTake': return `לאחד מהם נשארו ${w.oppMin} קלפים ויש להם קנסטה. ערמה של ${w.n} קלפים (${w.pts} נקודות) ביד הופכת למינוס אם הוא יוצא.`;
+    case 'lateTake': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. ערמה של ${w.n} קלפים (${w.pts} נקודות) ביד הופכת למינוס אם הוא יוצא.`;
     case 'junkTake': return `בערמה היו ${w.n} קלפים שכמעט לא מתאימים לכם. הם רק מנפחים את היד.`;
     case 'missedCanasta': return `יכולתם לסגור עכשיו קנסטה${w.clean ? ' אדומה' : ''} של ${w.seq ? 'הרצף' : pairOf(w.rank)} (להוסיף ${w.cards.map(small).join('')}).${w.clean ? ' אדומה שווה 500. כשמחכים, היא נוטה להיסגר אחר כך עם ג׳וקר, ואז היא שחורה ושווה 300.' : ' כשמחכים, היא עלולה לא להיסגר לפני שהם יוצאים.'}`;
     case 'meldedPairAway': return `השארת ביד פחות מזוג ${pairOf(w.rank)}. זוג ${pairOf(w.rank)} ביד הוא מה שמאפשר לקחת את הערמה כשמישהו זורק ${pairOf(w.rank)}.`;
-    case 'heldTooMuch': return `לאחד מהם נשארו ${w.oppMin} קלפים ויש להם קנסטה. ${w.groups ? `${w.open ? `אפשר היה לרדת: ${w.groups.map(g => g.map(small).join('')).join(' + ')} = ${w.total} נקודות (המינימום ${w.min})` : `אפשר היה להוריד ${w.groups.map(g => g.map(small).join('')).join(' + ')}`}` : `השארתם ביד קלפים שאפשר היה להוריד (${w.cards.map(small).join('')})`}, ואם הם יוצאים הם נספרים לכם במינוס, בערך ${w.pts} נקודות.`;
+    case 'heldTooMuch': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. ${w.groups ? `${w.open ? `אפשר היה לרדת: ${w.groups.map(g => g.map(small).join('')).join(' + ')} = ${w.total} נקודות (המינימום ${w.min})` : `אפשר היה להוריד ${w.groups.map(g => g.map(small).join('')).join(' + ')}`}` : `השארתם ביד קלפים שאפשר היה להוריד (${w.cards.map(small).join('')})`}, ואם הם יוצאים הם נספרים לכם במינוס, בערך ${w.pts} נקודות.`;
     case 'safeThrow': if (x.after) return `${small(w.card)} נראה בטוח (${safeText(w.safe, who)}), אבל הפעם ${who} לקח איתו את הערמה. גם מהלך טוב לא תמיד מצליח.`;
       return `${small(w.card)} היה בטוח: ${safeText(w.safe, who)}.${w.risky != null ? ` ${small(w.risky)} היה עלול לתת ל${who} ערמה של ${w.pile} קלפים.` : ''}`;
-    case 'simTake': return `בהדמיות של המשך הסיבוב, אחרי ${small(w.card)} ${who} לקח את הערמה (${w.pile} קלפים) ב-${w.a}% מהמקרים, ואחרי ${small(w.gc)} רק ב-${w.b}%.`;
-    case 'simCans': return `בהדמיות של המשך הסיבוב, כשזורקים ${small(w.gc)} אתם סוגרים בממוצע ${(w.b / 100).toFixed(1)} קנסטות, ואחרי ${small(w.card)} רק ${(w.a / 100).toFixed(1)}.`;
-    case 'simOut': return `בהדמיות של המשך הסיבוב, כשזורקים ${small(w.gc)} אתם יוצאים ראשונים ב-${w.b}% מהמקרים, מול ${w.a}% אחרי ${small(w.card)}.`;
+    case 'simTake': {
+      const rf = riskFacts(w.fb, who), sf = safeFacts(w.fg, w.sg, who), nums = `${who} לקח את הערמה (${w.pile} קלפים) ב-${w.a}% מההדמיות אחרי ${small(w.card)}, וב-${w.b}% אחרי ${small(w.gc)}`;
+      if (!rf && !sf) return `בהדמיות של המשך הסיבוב, ${nums}.`;
+      return `${rf ? `${small(w.card)} מסוכן: ${rf}.` : ''}${sf ? ` ${small(w.gc)} בטוח יותר: ${sf}.` : ''} (${nums}.)`;
+    }
+    case 'simCans': { const nums = `בהדמיות: ${(w.b / 100).toFixed(1)} קנסטות בממוצע כשזורקים ${small(w.gc)}, מול ${(w.a / 100).toFixed(1)} אחרי ${small(w.card)}`;
+      return w.rb && w.rb.k !== 'single' ? `את ${small(w.card)} כדאי היה לשמור: הוא ${roleText(w.rb)}, ואילו ${small(w.gc)} הוא ${roleText(w.rg)}. (${nums}.)` : `${nums}.`; }
+    case 'simOut': { const nums = `בהדמיות יצאתם ראשונים ב-${w.b}% כשזורקים ${small(w.gc)}, מול ${w.a}% אחרי ${small(w.card)}`;
+      return w.db != null && w.db > w.dg ? `אחרי זריקת ${small(w.gc)} נשארים ביד ${w.dg} קלפים שלא מתאימים לשום דבר, ואחרי ${small(w.card)} נשארים ${w.db}${w.rb ? `, כי ${small(w.card)} ${roleText(w.rb)}` : ''}. כל קלף כזה מרחיק את היציאה. (${nums}.)` : `${nums}.`; }
     default: return '';
   }
 }

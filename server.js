@@ -117,11 +117,13 @@ function coachTurn(room) { // the player is on turn again: wrap up the study of 
   // wrap up when the player before them starts, so the note is on screen before their own turn comes back
   const g = room.game; if (running && !running.msg.type && running.room === room && g && (g.turn === running.seat || g.turn === ((running.seat + 3) & 3)) && g.phase === 'draw') stopCoach(running.id);
 }
-const ask = (v, level, memory) => new Promise(r => { const id = ++wid; jobs.set(id, r); worker.postMessage({ id, v, level, memory, budget: BUDGET }); setTimeout(() => { if (jobs.delete(id)) r({}); }, 15000); });
+const ask = (v, level, memory, style) => new Promise(r => { const id = ++wid; jobs.set(id, r); worker.postMessage({ id, v, level, memory, style, budget: BUDGET }); setTimeout(() => { if (jobs.delete(id)) r({}); }, 15000); });
 const VER = crypto.createHash('md5').update(['app.js', 'engine.js', 'style.css', 'art.js', 'sound.js', 'index.html'].map(f => fs.readFileSync(path.join(PUB, f))).join('')).digest('hex').slice(0, 8);
 // "very hard" is the hard player with a perfect memory; every other level remembers like a very good person.
 // (Older tables that chose a perfect memory separately count as very hard.)
-const levelOf = room => (room.level === 'expert' || (room.memory === 'perfect' && (room.level || 'hard') === 'hard') ? ['hard', 'perfect'] : [room.level || 'hard', 'human']);
+// level -> [how it decides, how it remembers, style]. Older tables that chose a perfect memory separately count as "too hard".
+const LEVELS = { easy: ['easy', 'human', 'normal'], medium: ['medium', 'human', 'normal'], hard: ['hard', 'good', 'normal'], bold: ['hard', 'sharp', 'bold'], expert: ['hard', 'perfect', 'normal'] };
+const levelOf = room => (room.memory === 'perfect' && (room.level || 'hard') === 'hard' ? LEVELS.expert : LEVELS[room.level || 'hard'] || LEVELS.hard);
 const isBot = s => !s.pid || s.auto;
 async function runBots(room) {
   const g = room.game; if (!g || room._busy || (g.phase !== 'draw' && g.phase !== 'play')) return;
@@ -164,7 +166,7 @@ function payload(room, c) {
       log: g.log.slice(-40), pileTop: top, pileCards: g.pile, pileCount: g.pile.length, pileWild: E.countWild(g.pile), logN: room.logN || 0 };
   }
   const ended = g && (g.phase === 'roundEnd' || g.phase === 'gameOver');
-  return { t: 'state', ver: VER, level: levelOf(room)[0] === 'hard' && levelOf(room)[1] === 'perfect' ? 'expert' : room.level || 'hard', memory: room.memory || 'human', helpers: room.helpers !== false, coach: (room.coach || []).filter(x => x.round === g?.round && (ended || x.seat === seat)), thoughts: ended ? room.th : undefined, // revealed only after the round
+  return { t: 'state', ver: VER, level: room.memory === 'perfect' && (room.level || 'hard') === 'hard' ? 'expert' : room.level || 'hard', memory: room.memory || 'human', helpers: room.helpers !== false, coach: (room.coach || []).filter(x => x.round === g?.round && (ended || x.seat === seat)), thoughts: ended ? room.th : undefined, // revealed only after the round
     code: room.code, seat, seats, game, ready: ended ? room.ready?.seats || [] : undefined, story: ended ? E.roundStory(g) : undefined };
 }
 // Next round / new game starts when every person at the table who is here has pressed (computer players never wait).
@@ -255,7 +257,7 @@ function handle(c, m) {
     case 'start': if (seat < 0 || g) return; room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; break;
     case 'helpers': if (seat < 0) return; room.helpers = !!m.on; break;
     case 'memory': if (seat < 0 || !['human', 'perfect'].includes(m.memory)) return; room.memory = m.memory; break;
-    case 'level': if (seat < 0 || !['easy', 'medium', 'hard', 'expert'].includes(m.level)) return; room.level = m.level; delete room.memory; break;
+    case 'level': if (seat < 0 || !['easy', 'medium', 'hard', 'bold', 'expert'].includes(m.level)) return; room.level = m.level; delete room.memory; break;
     case 'next': if (seat < 0 || g?.phase !== 'roundEnd') return; ready(room, seat); break;
     case 'restart': if (seat < 0 || !g) return; try { E.restartRound(g); } catch (e) { if (!e.rule) throw e; return send(c, { t: 'err', m: e.message }); } room.th = []; room.thRound = g.round;
       room.coach = (room.coach || []).filter(x => x.round !== g.round); room.fed = {}; room._pre = null; room.ready = null; break;

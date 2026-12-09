@@ -121,8 +121,8 @@ const ask = (v, level, memory, style) => new Promise(r => { const id = ++wid; jo
 const VER = crypto.createHash('md5').update(['app.js', 'engine.js', 'style.css', 'art.js', 'sound.js', 'index.html'].map(f => fs.readFileSync(path.join(PUB, f))).join('')).digest('hex').slice(0, 8);
 // "very hard" is the hard player with a perfect memory; every other level remembers like a very good person.
 // (Older tables that chose a perfect memory separately count as very hard.)
-// level -> [how it decides, how it remembers, style]. Older tables that chose a perfect memory separately count as "too hard".
-const LEVELS = { easy: ['easy', 'human', 'normal'], medium: ['medium', 'human', 'normal'], hard: ['hard', 'good', 'normal'], bold: ['hard', 'sharp', 'bold'], expert: ['hard', 'perfect', 'normal'] };
+// level -> [how it decides, how it remembers, style]. Hard and bold: perfect memory, calibrated vs hard: -36 ± 90 per round (sharp memory: -136 ± 96). Older tables that chose a perfect memory separately count as "too hard".
+const LEVELS = { easy: ['easy', 'human', 'normal'], medium: ['medium', 'human', 'normal'], hard: ['hard', 'good', 'normal'], bold: ['hard', 'perfect', 'bold'], expert: ['hard', 'perfect', 'normal'] };
 const levelOf = room => (room.memory === 'perfect' && (room.level || 'hard') === 'hard' ? LEVELS.expert : LEVELS[room.level || 'hard'] || LEVELS.hard);
 const isBot = s => !s.pid || s.auto;
 async function runBots(room) {

@@ -28,7 +28,7 @@ const { chromium } = require('playwright');
       if (g.turn !== s.seat) continue; did = true; acts++;
       const tap = async id => p.click(`[data-c="${id}"]`, { position: { x: 8, y: 12 }, timeout: 3000 });
       if (g.phase === 'draw') {
-        const key = g.turns; if (await p.$('#bTake:not(.off)')) await p.click('#bTake').catch(() => {}); if (await p.$('#open:not([disabled])')) await p.click('#open'); else if (await p.$('#unst')) await p.click('#unst'); await calm(p); await calm(p);
+        const key = g.turns; if (await p.$('#pile.hot')) await p.click('#pile').catch(() => {}); if (await p.$('#open:not([disabled])')) await p.click('#open'); else if (await p.$('#unst')) await p.click('#unst'); await calm(p); await calm(p);
         if ((await state(p)).game.phase === 'draw') { const t = await p.textContent('#toast'); toasts[t] = (toasts[t] || 0) + 1; await p.click('#bDraw'); } else toasts.TOOK = (toasts.TOOK || 0) + 1;
         await calm(p);
       } else {

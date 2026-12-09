@@ -103,3 +103,7 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 @keyframes runb{to{--a:360deg}}
 #pile.over{transform:scale(1.1)}.stack.throw.over::before{animation-duration:.6s}
 .hand .card{touch-action:none}
+/* the action row keeps one height all turn; the hint never pushes it taller */
+.acts{height:calc(58px + env(safe-area-inset-bottom));box-sizing:border-box;align-items:stretch}
+.acts .hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.25;align-self:center}
+.hand .card.ghost{visibility:hidden}

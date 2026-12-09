@@ -43,7 +43,7 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   const en = async (p, s) => !!(await p.$(s + ':not([disabled]):not(.off)'));
 
   let p = await page('aaaaa'); // pile first, then cards
-  ok(await en(p, '#bTake'), 'take enabled although pair+top alone is only 15');
+  ok(await en(p, '#pile.hot'), 'take enabled although pair+top alone is only 15');
   await p.click('#pile'); await p.waitForTimeout(300); ok(await p.$('.stack.chosen'), 'pile is marked after pressing it first');
   ok(!(await en(p, '#open')), 'confirm disabled before choosing'); ok(/בוחרים/.test(await p.textContent('.status')), 'asks which cards go with the top card: ' + await p.textContent('.status'));
   await tap(p, [id(6, 0), id(6, 1)]); await p.click('#pile'); await p.waitForTimeout(120);
@@ -54,7 +54,7 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   let s = await mine(p); ok(s.melds.join() === '3,4' && s.phase === 'play' && s.n === 6, 'took and opened ' + JSON.stringify(s));
 
   p = await page('bbbbb'); // everything selected together, pile last
-  await tap(p, [id(6, 0), id(6, 1), ...K, W]); await p.click('#bTake'); await p.waitForTimeout(150);
+  await tap(p, [id(6, 0), id(6, 1), ...K, W]); await p.click('#pile'); await p.waitForTimeout(150);
   ok(await en(p, '#open'), 'all selected then pile: ready ' + (await p.textContent('.tot'))); await p.click('#open'); await p.waitForTimeout(3500);
   s = await mine(p); ok(s.melds.length === 2 && s.phase === 'play', 'opened ' + JSON.stringify(s));
 
@@ -64,16 +64,16 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   await tap(p, [W]); await p.click('[data-st="1"]'); await p.waitForTimeout(100); ok(await en(p, '#open'), 'adding a wild to a prepared group: ' + (await p.textContent('.tot')));
   await p.click('#unst'); await p.click('#bDraw'); await p.waitForTimeout(1500); s = await mine(p); ok(s.phase === 'play' && s.melds.length === 0, 'cancel and draw ' + JSON.stringify(s));
 
-  p = await page('ddddd'); ok(!(await en(p, '#bTake')), 'take disabled when 120 is unreachable'); await p.click('#pile'); await p.waitForTimeout(100); console.log('     reason:', await p.textContent('#toast'));
+  p = await page('ddddd'); ok(!(await en(p, '#pile.hot')), 'take disabled when 120 is unreachable'); await p.click('#pile'); await p.waitForTimeout(100); console.log('     reason:', await p.textContent('#toast'));
   p = await page('kkkkk'); await p.click('#pile'); await p.waitForTimeout(200);
   ok(await p.$('.stack.chosen') && (await mine(p)).melds.length === 1, 'with a choice, tapping the pile does not take it yet');
   await tap(p, [id(6, 0), id(6, 1)]); await p.click('#pile'); await p.waitForTimeout(150); ok(await en(p, '#open'), 'two chosen: ready'); await p.click('#open'); await p.waitForTimeout(2500);
   const kh = await p.evaluate(() => window.__st().game.hand); ok(kh.includes(id(6, 2)) && !kh.includes(id(6, 0)), 'took with two sixes, the third stayed in hand');
-  p = await page('jjjjj'); ok(!(await en(p, '#bTake')), 'take off when the exact best first meld (70) is below 90');
-  await p.click('#bTake', { force: true }); await p.waitForTimeout(150); const why = await p.textContent('#toast'); ok(/90/.test(why) && /70/.test(why), 'tapping it says the most you can reach: ' + why);
-  p = await page('eeeee'); ok(!(await en(p, '#bTake')), 'take disabled on black three');
-  p = await page('fffff'); ok(!(await en(p, '#bTake')), 'take disabled with a wild in the pile and only a pair');
-  p = await page('ggggg'); ok(await en(p, '#bTake'), 'opened team: take enabled'); ok((await p.$$('.badge')).length === 2, 'closed canastas carry a badge'); const tops = await p.$$eval('[data-zone="0"] .meld', e => e.map(x => [x.querySelectorAll('.mc').length, Math.round(x.querySelector('.stk').getBoundingClientRect().top), Math.round(x.querySelector('.stk').getBoundingClientRect().height)]));
+  p = await page('jjjjj'); ok(!(await en(p, '#pile.hot')), 'take off when the exact best first meld (70) is below 90');
+  await p.click('#pile'); await p.waitForTimeout(150); const why = await p.textContent('#toast'); ok(/90/.test(why) && /70/.test(why), 'tapping it says the most you can reach: ' + why);
+  p = await page('eeeee'); ok(!(await en(p, '#pile.hot')), 'take disabled on black three');
+  p = await page('fffff'); ok(!(await en(p, '#pile.hot')), 'take disabled with a wild in the pile and only a pair');
+  p = await page('ggggg'); ok(await en(p, '#pile.hot'), 'opened team: take enabled'); ok((await p.$$('.badge')).length === 2, 'closed canastas carry a badge'); const tops = await p.$$eval('[data-zone="0"] .meld', e => e.map(x => [x.querySelectorAll('.mc').length, Math.round(x.querySelector('.stk').getBoundingClientRect().top), Math.round(x.querySelector('.stk').getBoundingClientRect().height)]));
   console.log('     stacks [cards, top, height]', JSON.stringify(tops)); ok(new Set(tops.map(t => t[1])).size === 1 && tops[0][2] === tops[2][2], 'closed canastas fold into one fixed-size card, keep their place, all tops aligned');
   await p.click('#peek'); await p.waitForTimeout(80); ok((await p.$$('.pk .mc')).length === 3, 'peek shows the whole pile'); await p.click('[data-ps="suit"]'); await p.screenshot({ path: OUT + '/peek.png' }); await p.click('#x');
   ok(await p.$('#fs'), 'full screen button');

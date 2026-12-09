@@ -39,7 +39,7 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
     const x = { id: id * 2 + i, seat, turn, round, ...r };
     if (x.kind === 'discard') x.after = room.fed?.[round + ':' + turn];
     // the throw and the whole turn are one moment: one note, the bigger verdict, the lessons of both (each lesson once)
-    const same = x.kind !== 'draw' && room.coach.find(e => e.seat === seat && e.round === round && e.turn === turn && e.kind !== 'draw');
+    const same = room.coach.find(e => e.seat === seat && e.round === round && e.turn === turn && (e.kind === 'draw') === (x.kind === 'draw')); // one note per decision
     if (same) {
       if (x.verdict !== same.verdict) { if (x.gain > same.gain) Object.assign(same, { ...x, id: same.id }); return; } // a good throw in a bad turn: the bigger one speaks
       const big = x.gain > same.gain, why = lessons([...(big ? x.why : same.why), ...(big ? same.why : x.why)]), after = same.after || x.after;
@@ -135,6 +135,17 @@ async function runBots(room) {
     await new Promise(r => setTimeout(r, Math.max(0, pace - (Date.now() - t0))));
     if (room.game !== g || g.log !== lg || g.turn !== seat || !isBot(room.seats[seat])) return;
     const pileBefore = g.pile.length, turnBefore = g.turns;
+    // laying down several groups after opening: one group at a time, so the history shows each part
+    if (a?.type === 'meld' && a.ops?.length > 1 && g.melds[seat & 1].length) {
+      let done = 0;
+      for (const op of a.ops) {
+        if (room.game !== g || g.log !== lg || g.turn !== seat || !isBot(room.seats[seat])) return;
+        if (done) { push(room); await new Promise(r => setTimeout(r, PACE ? 900 : 0)); }
+        if (tryAct(g, seat, { type: 'meld', ops: [op] })) done++;
+        else break; // not on its own (e.g. a group that needs another first): lay down the rest together
+      }
+      if (done < a.ops.length) tryAct(g, seat, { type: 'meld', ops: a.ops.slice(done) });
+    } else
     if (a?.type === 'take' && tryAct(g, seat, a)) { noteTaken(room, seat, turnBefore, pileBefore); }
     else if (!tryAct(g, seat, a) && !tryAct(g, seat, safe(() => decide(E.view(g, seat))))) {
       console.error('bot fallback', JSON.stringify(a));

@@ -720,7 +720,7 @@ function rankFacts(v, p, u, r, who) {
   const d = v.discards[who], i = d.lastIndexOf(r), q = v.passed[who].filter(x => x.r === r && x.need === 2 && x.open).at(-1);
   const theirs = v.melds[who & 1].find(m => m.type === 'set' && m.rank === r);
   return { r, known: kn.length, knownAgo, threwAgo: i >= 0 ? d.length - i : null, threwEver: i >= 0, passedAgo: q ? ago(q.turn) : null,
-    out: outThere(v, u, r), mine: p.nat[r].length, theirSet: theirs ? theirs.cards.length : 0 };
+    out: outThere(v, u, r), mine: p.nat[r].length, theirSet: theirs ? theirs.cards.length : 0, throws: d.length };
 }
 // What a card does for its holder right now.
 function cardRole(v, p, c) {
@@ -795,7 +795,9 @@ function coachWhy(v, p, o) {
     const takeGood = good.a.type === 'take', top = v.pile[v.pile.length - 1];
     const useful = v.pile.filter(c => isWild(c) || p.sets[RANK[c]] || p.nat[RANK[c]].length >= 1).length, wild = E.countWild(v.pile);
     const oppMin = Math.min(v.counts[(v.seat + 1) & 3], v.counts[(v.seat + 3) & 3]);
-    if (takeGood) R.push({ w: 70, k: 'shouldTake', n: v.pile.length, useful, wild, top });
+    let opens = null; // not opened yet: could the pile have opened the team right now?
+    if (!p.opened && top != null && !isWild(top) && !isThree(top)) { const mo = E.maxOpen(v.hand, top, 2 + wild), min = E.RULES.minMeld(v.scores[p.team]); if (mo && mo.value >= min) opens = { value: mo.value, min }; }
+    if (takeGood) R.push({ w: 70, k: 'shouldTake', n: v.pile.length, useful, wild, top, opens });
     else if (oppMin <= 5 && E.hasCanasta(v.melds[1 - p.team])) R.push({ w: 70, k: 'lateTake', n: v.pile.length, pts: E.sumVal(v.pile), oppMin });
     else if (v.pile.length >= 3 && useful <= 1) R.push({ w: 50, k: 'junkTake', n: v.pile.length, pts: E.sumVal(v.pile) });
   }
@@ -819,10 +821,12 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
     const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]);
   }
   const n = cands.length, xs = [], stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 })), cnt = new Array(n).fill(0);
-  const bases = [], h = kind === 'discard' ? RACE.h : null; let alive = [...Array(n).keys()];
-  const end = Date.now() + budget; let k = 0;
+  const bases = [], ph = [], cut = kind === 'discard' ? RACE.h : null; let alive = [...Array(n).keys()];
+  // progressive deepening: cut simulations first; after RACE.deep ms only the moves still in the race, played to the end of the round
+  const t0 = Date.now(), end = t0 + budget; let k = 0, phase = 1;
   while (Date.now() < end && !(k >= 1 && stopped()) && k < 3000) {
-    const base = sample(v), row = new Float64Array(n).fill(NaN); k++; bases.push(base);
+    if (phase === 1 && cut != null && RACE.deep && Date.now() - t0 >= RACE.deep) phase = 2;
+    const h = phase === 1 ? cut : null, base = sample(v), row = new Float64Array(n).fill(NaN); k++; bases.push(base); ph.push(phase);
     for (const i of alive) {
       let r; try { r = rolloutStats(clone(base), v.seat, cands[i], P, h); } catch (e) { if (!e.rule) throw e; r = { x: value(base, v.seat & 1) - 5000, st: null }; }
       row[i] = r.x; cnt[i]++; if (r.st) for (const f in r.st) stats[i][f] += r.st[f];
@@ -830,24 +834,31 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
     xs.push(...row);
     // racing: a move whose best case (mean + z·se of its paired difference) is still below the leader stops being played.
     // Its column is filled in later only if the person picks it.
-    if (RACE.z && k >= RACE.m0 && k % 5 === 0 && alive.length > 2) {
-      const mean = i => { let t = 0; for (let j = 0; j < k; j++) t += xs[j * n + i]; return t / k; };
+    const rows = []; for (let j = 0; j < k; j++) if (ph[j] === phase) rows.push(j); // compare like with like: cut with cut, full with full
+    if (RACE.z && rows.length >= RACE.m0 && rows.length % 5 === 0 && alive.length > 2) {
+      const m = rows.length, mean = i => { let t = 0; for (const j of rows) t += xs[j * n + i]; return t / m; };
       const L = alive.reduce((b, i) => (mean(i) > mean(b) ? i : b), alive[0]);
-      const keep = alive.filter(i => { if (i === L) return true; let t = 0, q = 0; for (let j = 0; j < k; j++) { const d = xs[j * n + i] - xs[j * n + L]; t += d; q += d * d; } const m = t / k, se = Math.sqrt(Math.max(1, q / k - m * m) / k); return m + RACE.z * se >= 0; });
+      const keep = alive.filter(i => { if (i === L) return true; let t = 0, q = 0; for (const j of rows) { const d = xs[j * n + i] - xs[j * n + L]; t += d; q += d * d; } const mm = t / m, se = Math.sqrt(Math.max(1, q / m - mm * mm) / m); return mm + RACE.z * se >= 0; });
       alive = keep.length >= 2 ? keep : alive;
     }
   }
-  return { kind, cands, n, k, xs, stats, cnt, alive, h, _bases: bases };
+  return { kind, cands, n, k, xs, stats, cnt, alive, h: cut, ph, _bases: bases };
 }
 // Calibrated offline on 75 decision points x 800 deals (z=1.5 after 30: about 1.6x more bad throws caught at ~2 s, same false-alarm rate).
 // h: throws are judged on simulations cut 24 moves after the throw + the learned evaluation. Measured on 30 decision points x 6000 deals:
 // at 1 s of thinking 90% of bad throws caught vs 56% with full simulations, at the same false-alarm rate (tools/race).
-export const RACE = { z: 1.5, m0: 30, h: 24 };
+// deep: after 4 s of thinking, switch to full simulations of the moves still in the race (offline: 5-10 s turns 92-95% vs 87-93%)
+export const RACE = { z: 1.5, m0: 30, h: 24, deep: 4000 };
+// The deals a verdict rests on: once deepened, the first 500 full ones (enough, and quick to fill in); otherwise all of them.
+function verdictRows(pre, minSamples = 25) {
+  const all = [...Array(pre.k).keys()], full = pre.ph ? all.filter(t => pre.ph[t] === 2) : [];
+  return full.length >= 2 * minSamples ? full.slice(0, 500) : all;
+}
 // Fill in one move on every stored deal where it was not played (the person picked a move the race had dropped).
 export function coachFill(pre, idx, P = DEFAULTS) {
-  const { v, cands, n, k, xs, stats, cnt, h, _bases: bases } = pre;
-  for (let j = 0; j < k; j++) if (Number.isNaN(xs[j * n + idx])) {
-    let r; try { r = rolloutStats(clone(bases[j]), v.seat, cands[idx], P, h); } catch (e) { if (!e.rule) throw e; r = { x: value(bases[j], v.seat & 1) - 5000, st: null }; }
+  const { v, cands, n, k, xs, stats, cnt, h, ph, _bases: bases } = pre;
+  for (const j of verdictRows(pre)) if (Number.isNaN(xs[j * n + idx])) {
+    let r; try { r = rolloutStats(clone(bases[j]), v.seat, cands[idx], P, ph && ph[j] === 2 ? null : h); } catch (e) { if (!e.rule) throw e; r = { x: value(bases[j], v.seat & 1) - 5000, st: null }; }
     xs[j * n + idx] = r.x; cnt[idx]++; if (r.st) for (const f in r.st) stats[idx][f] += r.st[f];
   }
   return { idx, col: Array.from({ length: k }, (_, j) => xs[j * n + idx]), st: stats[idx], cnt: cnt[idx] };
@@ -870,15 +881,16 @@ export function coachPick(v, pre, a, minSamples = 25) {
   const me = cands.findIndex(same); if (me < 0) return null;
   // Picking the best of many moves and then measuring it on the same samples overstates the gain
   // (with 11 equal moves one of them looks "clearly better" by luck). So the even samples choose, the odd ones measure.
-  const diff = (i, j, par = -1) => { let s = 0, q = 0, c = 0; for (let t = 0; t < k; t++) { if (par >= 0 && (t & 1) !== par) continue; const d = xs[t * n + i] - xs[t * n + j]; s += d; q += d * d; c++; } const m = s / c; return { m, se: Math.sqrt(Math.max(1, q / c - m * m) / c) }; };
-  const split = k >= 2 * minSamples, pick = split ? 0 : -1, meas = split ? 1 : -1;
+  const use = verdictRows(pre, minSamples); // deepened: only (up to 500) full simulations
+  const diff = (i, j, par = -1) => { let s = 0, q = 0, c = 0; use.forEach((t, u) => { if (par >= 0 && (u & 1) !== par) return; const d = xs[t * n + i] - xs[t * n + j]; s += d; q += d * d; c++; }); const m = s / c; return { m, se: Math.sqrt(Math.max(1, q / c - m * m) / c) }; };
+  const split = use.length >= 2 * minSamples, pick = split ? 0 : -1, meas = split ? 1 : -1;
   let best = me; for (let i = 0; i < n; i++) if (i !== me && diff(i, best, pick).m > 0) best = i;
   const avg = i => { const c = pre.cnt ? Math.max(1, pre.cnt[i]) : k, s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / c) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
   const out = { kind: pre.kind, samples: k, pile: v.pile.length, next: (v.seat + 1) & 3, mine: { a: cands[me][cands[me].length - 1], st: avg(me) } };
   if (best !== me) { const d = diff(best, me, meas); if (d.m <= 0) return null; Object.assign(out, { verdict: 'worse', gain: Math.round(d.m), se: Math.round(d.se), best: { a: cands[best][cands[best].length - 1], st: avg(best) } }); }
   else { // the person picked the best: compare with the runner-up
-    let sec = -1, sd = null; for (let i = 0; i < n; i++) if (i !== me) { const d = diff(me, i, pick); if (!sd || d.m < sd.m) { sd = d; sec = i; } }
-    if (sec < 0) return null; sd = diff(me, sec, meas); if (sd.m <= 0) return null;
+    let sec = -1, sd = null; for (let i = 0; i < n; i++) if (i !== me) { const d = diff(me, i, pick); if (Number.isFinite(d.m) && (!sd || d.m < sd.m)) { sd = d; sec = i; } } // a dropped move has no data on these deals
+    if (sec < 0) return null; sd = diff(me, sec, meas); if (!(sd.m > 0) || !Number.isFinite(sd.se)) return null;
     Object.assign(out, { verdict: 'best', gain: Math.round(sd.m), se: Math.round(sd.se), best: { a: cands[sec][cands[sec].length - 1], st: avg(sec) } });
   }
   const p = prep(v); out.why = coachWhy(v, p, out);

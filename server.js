@@ -117,7 +117,7 @@ function coachTurn(room) { // the player is on turn again: wrap up the study of 
   // wrap up when the player before them starts, so the note is on screen before their own turn comes back
   const g = room.game; if (running && !running.msg.type && running.room === room && g && (g.turn === running.seat || g.turn === ((running.seat + 3) & 3)) && g.phase === 'draw') stopCoach(running.id);
 }
-const ask = (v, level, memory, style) => new Promise(r => { const id = ++wid; jobs.set(id, r); worker.postMessage({ id, v, level, memory, style, budget: BUDGET }); setTimeout(() => { if (jobs.delete(id)) r({}); }, 15000); });
+const ask = (v, level, memory, style, budget = BUDGET) => new Promise(r => { const id = ++wid; jobs.set(id, r); worker.postMessage({ id, v, level, memory, style, budget }); setTimeout(() => { if (jobs.delete(id)) r({}); }, 15000); });
 const VER = crypto.createHash('md5').update(['app.js', 'engine.js', 'style.css', 'art.js', 'sound.js', 'index.html'].map(f => fs.readFileSync(path.join(PUB, f))).join('')).digest('hex').slice(0, 8);
 // "very hard" is the hard player with a perfect memory; every other level remembers like a very good person.
 // (Older tables that chose a perfect memory separately count as very hard.)
@@ -131,7 +131,8 @@ async function runBots(room) {
   room._busy = true;
   try {
     const pace = PACE && (room._lastSeat === seat ? SAME : PACE) + (room._extra || 0), t0 = Date.now(), lg = g.log; // a replayed round gets a new log
-    const { a, why } = await ask(JSON.parse(JSON.stringify(E.view(g, seat))), ...levelOf(room));
+    // the computer uses the pause it takes anyway (so the table can follow) to think: no extra waiting, better moves
+    const { a, why } = await ask(JSON.parse(JSON.stringify(E.view(g, seat))), ...levelOf(room), Math.max(BUDGET, pace - 200));
     await new Promise(r => setTimeout(r, Math.max(0, pace - (Date.now() - t0))));
     if (room.game !== g || g.log !== lg || g.turn !== seat || !isBot(room.seats[seat])) return;
     const pileBefore = g.pile.length, turnBefore = g.turns;

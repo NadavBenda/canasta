@@ -348,13 +348,15 @@ function value(g, team) {
 }
 // A simulation that runs too long is scored as if the round ended there (the score is a running total, so 0 would be far off).
 function cutValue(g, team) { return value(g, team) + E.scoreTeam(g, team, -1).total - E.scoreTeam(g, 1 - team, -1).total; }
-function rollout(g, seat, first, P) {
-  const team = seat & 1; let a = first, guard = 0;
+// hold: for that many of its own turns the studied player does not go out (unless an opponent is about to): a "build a bit more" plan
+function rollout(g, seat, first, P, h = null, hold = 0) {
+  const team = seat & 1, HP = hold ? { ...P, outAny: 0, outLead: 1e9 } : P; let a = first, guard = 0, moves = -1;
   while (true) {
-    if (a) { E.act(g, g.turn, a); a = null; }
+    if (a) { const own = g.turn === seat && a.type === 'discard'; E.act(g, g.turn, a); a = null; moves++; if (own && hold) hold--; }
     if (g.phase === 'roundEnd' || g.phase === 'gameOver') return value(g, team);
+    if (h != null && moves >= h) return posValue(g, team); // cut short and evaluated, as the coach does
     if (++guard > 900) return cutValue(g, team);
-    a = decide(E.view(g, g.turn), P);
+    a = decide(E.view(g, g.turn), g.turn === seat && hold ? HP : P);
   }
 }
 // Pick the best candidate. Candidate 0 is the heuristic choice; we leave it only on real evidence (paired deals).
@@ -365,12 +367,13 @@ let WHY = null, CTX = '';
 // convex everywhere, so a chance at a big round counts for more than its average. Simulated opponents keep the normal policy.
 const utility = (r, lam) => (Math.exp(lam * r / 1000) - 1) * 1000 / lam;
 function compare(v, cands, budget, P) {
+  if (P.bold) return compareBold(v, cands, budget, P);
   const n = cands.length; if (n === 1) return 0;
   const RP = P.risk ? DEFAULTS : P, team = v.seat & 1;
   const sum = new Float64Array(n), sq = new Float64Array(n); let alive = []; for (let i = 1; i < n; i++) alive.push(i);
   const run = (base, i) => {
     const g = clone(base);
-    try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); const x = rollout(g, v.seat, acts[acts.length - 1], RP); return P.risk ? utility(x - value(base, team), P.risk) : x; }
+    try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); const x = rollout(g, v.seat, acts[acts.length - 1], RP, BOT.h, acts.hold || 0); return P.risk ? utility(x - value(base, team), P.risk) : x; }
     catch (e) { if (!e.rule) throw e; return P.risk ? utility(-5000, P.risk) : value(base, v.seat & 1) - 5000; }
   };
   const end = Date.now() + budget; let k = 0;
@@ -389,6 +392,32 @@ function compare(v, cands, budget, P) {
   if (k >= 24) for (const i of alive) { const m = sum[i] / k, se = Math.sqrt(Math.max(1, sq[i] / k - m * m) / k); if (m - CFG.z * se > bx) { bx = m - CFG.z * se; b = i; } }
   if (b) STATS.changed++;
   if (WHY) WHY.push({ ctx: CTX, samples: k, chosen: b, mean: cands.map((c, i) => Math.round(sum[i] / Math.max(1, k))), cands: cands.map(c => c[0]) });
+  return b;
+}
+// ---------- bold: chasing big rounds ----------
+// On every deal each move still in the race is played; g = its result minus the average of those moves on that deal
+// (the luck of the deal cancels out; g > 0 means "better than the usual move here"). Utility u(g) = g + a·1000·(max(0,g)/1000)^p:
+// losses count at face value, a move that sometimes leaves the others far behind gets extra weight.
+// First half of the time: cut simulations for the race. Second half: full simulations of what is left, and the choice rests on those
+// (convexity has to see real outcomes, not the evaluation's average).
+function compareBold(v, cands, budget, P) {
+  const n = cands.length; if (n === 1) return 0;
+  const team = v.seat & 1, B = P.bold, U = g => g + B.a * 1000 * Math.pow(Math.max(0, g) / 1000, B.p);
+  const run = (base, i, h) => { const g = clone(base); try { const acts = cands[i]; for (let j = 0; j < acts.length - 1; j++) E.act(g, v.seat, acts[j]); return rollout(g, v.seat, acts[acts.length - 1], DEFAULTS, h, acts.hold || 0); } catch (e) { if (!e.rule) throw e; return value(base, team) - 5000; } };
+  const acc = [0, 1].map(() => ({ sum: new Float64Array(n), sq: new Float64Array(n), k: 0 }));
+  let alive = [...Array(n).keys()]; const t0 = Date.now(), end = t0 + budget; let k = 0;
+  while (CFG.samples ? k < CFG.samples : Date.now() < end && k < 3000) {
+    const ph = (CFG.samples ? k >= CFG.samples / 2 : Date.now() - t0 >= budget / 2) ? 1 : 0, A = acc[ph], base = sample(v); k++;
+    const xs = alive.map(i => run(base, i, ph ? null : BOT.h)), c = xs.reduce((s, x) => s + x, 0) / xs.length, us = xs.map(x => U(x - c)), u0 = us[alive.indexOf(0)];
+    alive.forEach((i, j) => { const d = us[j] - u0; A.sum[i] += d; A.sq[i] += d * d; }); A.k++;
+    if (A.k >= 20 && A.k % 5 === 0 && alive.length > 2) { // drop moves clearly below the plain choice (candidate 0 stays)
+      const keep = alive.filter(i => { if (!i) return true; const m = A.sum[i] / A.k, se = Math.sqrt(Math.max(1, A.sq[i] / A.k - m * m) / A.k); return m + 2 * se >= 0; });
+      alive = keep.length >= 2 ? keep : alive;
+    }
+  }
+  STATS.calls++; STATS.samples += k;
+  const A = acc[1].k >= 20 ? acc[1] : acc[0]; let b = 0, bx = 0;
+  if (A.k >= 12) for (const i of alive) { if (!i) continue; const m = A.sum[i] / A.k, se = Math.sqrt(Math.max(1, A.sq[i] / A.k - m * m) / A.k); if (m - CFG.z * se > bx) { bx = m - CFG.z * se; b = i; } }
   return b;
 }
 const sameOps = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -419,15 +448,16 @@ export function thinkWhy(v, budget, level = 'hard', memory = 'human', style = 'n
   WHY = [];
   try {
     // easy: weak parameters. medium: the plain heuristic. hard: full Monte-Carlo. bold: the same, leaning towards big rounds.
-    const b = style === 'bold' ? BOLD : {}, H = { ...DEFAULTS, ...b, risk: 0 };
-    const a = level === 'easy' ? decide(v, { ...EASY, ...b, risk: 0 }) : level === 'medium' ? decide(v, H) : think(v, budget, style === 'bold' ? { ...DEFAULTS, ...BOLD } : DEFAULTS);
+    const a = level === 'easy' ? decide(v, EASY) : level === 'medium' ? decide(v) : think(v, budget, style === 'bold' ? { ...DEFAULTS, ...BOLD } : DEFAULTS);
     let why = [];
     try { why = explain(v, a, WHY); } catch (e) { console.error('explain', e); }
     return { a, why };
   } finally { WHY = null; }
 }
 // bold: goes out late when the other side already has a canasta, chases rising canastas, keeps wilds longer; at "hard" it also values outcomes risk-seekingly
-export const BOLD = { outAny: 0, outLead: 800, seqKeep: 1.8, wildKeep: 150, risk: 0.6 };
+export const BOLD = { bold: { a: 0.3, p: 1.5 } }; // set after the calibration // the heuristic tilt (going out late, chasing runs, keeping wilds) was dropped: at "medium" it changed neither strength (+8 ± 19) nor the big rounds
+// the computer players' simulations: cut 24 moves after the studied move + the learned evaluation, as for the coach (null: to the end of the round)
+export const BOT = { h: 24, hold: [2, 5] };
 export const EASY = { ...DEFAULTS, openWilds: 1, pileCard: 0, keepPairs: 1, seqKeep: 0.3, minTake: 3 };
 export function think(v, budget = 600, P = DEFAULTS) {
   const p = prep(v);
@@ -451,6 +481,7 @@ export function think(v, budget = 600, P = DEFAULTS) {
   if (cands.length && CFG.off.includes('m')) { if (cands[0][0].type === 'meld') return cands[0][0]; }
   else if (cands.length) {
     cands.push([{ type: 'discard', card: ds[0].card }]);
+    if (out && BOT.hold) for (const k of BOT.hold) cands.push(Object.assign([{ type: 'discard', card: ds[0].card }], { hold: k })); // wait k of my turns before going out
     CTX = out ? 'meld-out' : 'meld'; const c = cands[compare(v, cands, budget, P)][0];
     if (c.type === 'meld') return c;
     if (out && !out.length && c === cands[0][0] && v.hand.length === 1) return c;
@@ -898,4 +929,4 @@ export function coachPick(v, pre, a, minSamples = 25) {
   out.snap = snapOf(v, { thrown: a.type === 'discard' ? a.card : null, better: out.verdict === 'worse' && out.best.a.type === 'discard' ? out.best.a.card : null });
   return out;
 }
-export const _internal = { sample: v => sample(v), clone: g => clone(g), rolloutStats: (g, s, a, P, h) => rolloutStats(g, s, a, P, h), cardKey: c => cardKey(c) };
+export const _internal = { bestThrow: v => discardScores(v, DEFAULTS)[0].card, sample: v => sample(v), clone: g => clone(g), rolloutStats: (g, s, a, P, h) => rolloutStats(g, s, a, P, h), cardKey: c => cardKey(c) };

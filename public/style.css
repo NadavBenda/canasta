@@ -138,3 +138,8 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .box .mbtn{height:40px;padding:0 12px;border-radius:20px;background:#2e7d4f;color:#fff;border:none;display:inline-flex;gap:6px;align-items:center;white-space:nowrap;font-weight:700;box-shadow:0 2px 0 #1b4d30}.box .mbtn .ic{width:18px;height:18px}
 .mrow2 .mrow{margin-top:0}.mrow2{margin-top:8px}
 .reviewing .revbar{order:1}
+/* middle row: stock and pile pushed left, a slimmer peek button, more room for the history */
+.mid{justify-content:flex-start;gap:4px;padding:3px 2px}
+#stock{width:62px;padding:3px 2px}#pile{width:92px;padding:3px 2px}
+#peek{min-height:40px;padding:2px 3px;font-size:10px}#peek .ic{width:16px;height:16px}
+.mid .log{margin-inline-start:2px}

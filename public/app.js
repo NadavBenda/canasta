@@ -10,7 +10,7 @@ let pid = store.get('pid'); if (!pid) { pid = Array.from(crypto.getRandomValues(
 let code = (location.pathname.match(/^\/g\/([a-z0-9]+)/i) || [])[1] || null, name = store.get('name') || '';
 // `st` is what is on screen; `queue` holds newer states whose moves still have to be shown.
 let ws, st = null, queue = [], busy = false, sel = new Set(), staged = [], sortBy = store.get('sort') || 'rank', online = false, seenEnd = null, ver = null;
-let review = false, coachSeen = new Set(), coachFor = null, coachNote = null, coachLvl = store.get('coachLvl') || (store.get('coach') === '0' ? 'off' : 'key');
+let review = false, coachSeen = new Set(), coachFor = null, coachNote = null, coachLvl = store.get('coachDef') === '2' ? store.get('coachLvl') || 'key' : 'key'; store.set('coachDef', '2'); store.set('coachLvl', coachLvl); // the default became "only when it matters" (2026-12): reset once
 let flash = new Set(), marks = {}, marksKey = '', sent = false, turnKey = null;
 let lpAt = 0, drag = null, handFix = { key: null }; // throwing: choose a card and tap the pile, or drag a card onto the pile (always both)
 
@@ -237,10 +237,6 @@ function renderArrive() {
   $('#arrive .seats').innerHTML = list; $('#note').textContent = ''; $('#note').innerHTML = note; $('#watch').style.display = me < 0 && g ? '' : 'none'; upd();
   app.querySelectorAll('[data-pick]').forEach(b => (b.onclick = () => { pickSeat = +b.dataset.pick; renderArrive(); }));
 }
-function askRename() {
-  modal.innerHTML = `<div class="box"><h2>שינוי שם</h2><input id="rn" maxlength="14" autocomplete="off" style="border:1px solid #999" value="${esc(st.seats[st.seat].name)}"><div class="btns"><button id="rs">שמירה</button><button id="x" class="ghost">ביטול</button></div></div>`;
-  close('#x'); $('#rs').onclick = () => { const v = $('#rn').value.trim(); if (!v) return; name = v; store.set('name', v); send({ t: 'rename', name: v }); modal.innerHTML = ''; };
-}
 function renderLobby() {
   modal.innerHTML = '';
   const url = location.origin + '/g/' + st.code, me = st.seat, myTeam = me < 0 ? 0 : me & 1;
@@ -309,7 +305,7 @@ const groupCards = s => (s.pile ? [st.game.pileTop, ...s.cards] : s.cards);
 // ---- first visit: a short tutorial; fullscreen on the first touch; installing as an app ----
 let installEv = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; });
 const standalone = () => matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-addEventListener('pointerdown', () => { if (store.get('autofs') !== '0' && !navigator.webdriver && canFs() && !document.fullscreenElement && !standalone()) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); }, { once: true });
+addEventListener('pointerdown', () => { if (!navigator.webdriver && canFs() && !document.fullscreenElement && !standalone()) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); }, { once: true });
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const TUT = [
   ['🃏', 'ברוכים הבאים', 'משחק קנסטה לפי חוקי הבית של משפחת שטרן: בזוגות, כל אחד מהטלפון שלו, מול חברים או מול המחשב. חמש שניות של הסבר.'],
@@ -317,22 +313,42 @@ const TUT = [
   ['🂠', 'מתחילים תור', 'לוקחים קלף מהקופה, או מקישים על הערמה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
   ['⬇️', 'להוריד', 'בוחרים קלפים ביד (לחיצה ארוכה בוחרת את כל הקלפים מאותו מספר) ולוחצים "להוריד". אפשר להכין סדרות גם כשזה לא התור שלך. טעית? "↩ ביטול הורדה" עד שזורקים.'],
   ['🗑️', 'לזרוק', 'בוחרים קלף אחד ומקישים על הערמה (היא מסומנת במסגרת אדומה), או גוררים את הקלף אליה. זה מסיים את התור.'],
-  ['☰', 'עוד בתפריט', 'החוקים המלאים, רמת המחשב, המאמן שמעיר על זריקות ("רק כשחשוב" כברירת מחדל), וההרגלים שלך לאורך המשחקים.'],
+  ['☰', 'עוד בתפריט', 'רמת המחשב, המאמן שמעיר על זריקות ("רק כשחשוב" כברירת מחדל), ההרגלים שלך לאורך המשחקים, וצלילים ורטט. החוקים המלאים נמצאים במסך הבית.'],
 ];
+// The tour: on the table it lights up what each step talks about and dims the rest; elsewhere it is a card in the middle.
+const TOUR_SEL = [[], [], ['#stock', '#pile', '#bDraw'], ['.hand', '.acts'], ['#pile', '.hand'], ['#menu']];
+let tourAt = -1;
 function showTutorial(i = 0, again = false) {
+  tourAt = i; modal.innerHTML = '';
   const [art, title, text] = TUT[i], last = i === TUT.length - 1, body = typeof text === 'function' ? text() : text;
-  modal.innerHTML = `<div class="box tut"><div class="art">${art}</div><h2>${title}</h2><p>${body}</p>${i === 1 && installEv && !standalone() ? '<div class="btns"><button id="inst">להתקין</button></div>' : ''}${i === 1 && canFs() && !standalone() ? '<div class="btns"><button class="sec" id="fsn">למסך מלא עכשיו</button></div>' : ''}
+  let t = $('#tour'); if (!t) { t = document.createElement('div'); t.id = 'tour'; document.body.append(t); }
+  t.innerHTML = `<svg class="dim"><defs><mask id="tmask"><rect width="100%" height="100%" fill="#fff"/><g class="holes"></g></mask></defs><rect width="100%" height="100%" fill="#000" fill-opacity=".62" mask="url(#tmask)"/><g class="rings"></g></svg>
+    <div class="box tut"><div class="art">${art}</div><h2>${title}</h2><p>${body}</p>${i === 1 && installEv && !standalone() ? '<div class="btns"><button id="inst">להתקין</button></div>' : ''}${i === 1 && canFs() && !standalone() ? '<div class="btns"><button class="sec" id="fsn">למסך מלא עכשיו</button></div>' : ''}
     <div class="steps">${TUT.map((_, k) => (k === i ? '●' : '○')).join('')}</div><div class="btns"><button id="nxt">${last ? 'יאללה, לשחק' : 'הבא'}</button>${last ? '' : '<button class="ghost" id="skp">דלג</button>'}</div></div>`;
-  const done = () => { store.set('tut', '1'); modal.innerHTML = ''; if (st?.game) render(); };
-  $('#nxt').onclick = () => (last ? done() : showTutorial(i + 1, again)); if ($('#skp')) $('#skp').onclick = done;
-  if ($('#inst')) $('#inst').onclick = async () => { installEv.prompt(); await installEv.userChoice.catch(() => {}); installEv = null; showTutorial(i, again); };
-  if ($('#fsn')) $('#fsn').onclick = () => fullscreen();
+  const done = () => { store.set('tut', '1'); tourAt = -1; t.remove(); if (st?.game) render(); };
+  t.querySelector('#nxt').onclick = () => (last ? done() : showTutorial(i + 1, again)); if (t.querySelector('#skp')) t.querySelector('#skp').onclick = done;
+  if (t.querySelector('#inst')) t.querySelector('#inst').onclick = async () => { installEv.prompt(); await installEv.userChoice.catch(() => {}); installEv = null; showTutorial(i, again); };
+  if (t.querySelector('#fsn')) t.querySelector('#fsn').onclick = () => fullscreen();
+  placeTour();
 }
+function placeTour() {
+  const t = $('#tour'); if (!t || tourAt < 0) return;
+  const els = TOUR_SEL[tourAt].map(q => app.querySelector(q)).filter(e => e && e.offsetParent), box = t.querySelector('.box'), P = 5;
+  const rs = els.map(e => e.getBoundingClientRect()), hole = r => `x="${r.left - P}" y="${r.top - P}" width="${r.width + 2 * P}" height="${r.height + 2 * P}" rx="12"`;
+  t.querySelector('.holes').innerHTML = rs.map(r => `<rect ${hole(r)} fill="#000"/>`).join('');
+  t.querySelector('.rings').innerHTML = rs.map(r => `<rect ${hole(r)} fill="none" stroke="#f2c14e" stroke-width="3"/>`).join('');
+  // the card goes into the biggest free strip between the lit parts
+  t.style.paddingTop = ''; t.classList.toggle('free', !!rs.length); if (!rs.length) return;
+  let best = [0, 0], y = 0; for (const r of [...rs].sort((a, b) => a.top - b.top)) { if (r.top - P - y > best[1] - best[0]) best = [y, r.top - P]; y = Math.max(y, r.bottom + P); }
+  if (innerHeight - y > best[1] - best[0]) best = [y, innerHeight];
+  const h = box.getBoundingClientRect().height; t.style.paddingTop = Math.max(6, Math.min(innerHeight - h - 6, (best[0] + best[1] - h) / 2)) + 'px';
+}
+addEventListener('resize', () => placeTour());
 function renderGame() {
   const g = st.game, me = st.seat, base = me < 0 ? 0 : me, team = base & 1, them = 1 - team;
   const isEnd = g.phase === 'roundEnd' || g.phase === 'gameOver', myTurn = me >= 0 && g.turn === me && !busy && !isEnd, drawP = myTurn && g.phase === 'draw', playP = myTurn && g.phase === 'play';
   const opened = g.melds[team].length > 0, min = E.RULES.minMeld(g.scores[team]);
-  const inSt = new Set(staged.flatMap(s => s.cards)), hand = sorted(g.hand).filter(c => !inSt.has(c));
+  const inSt = new Set(staged.flatMap(s => s.cards)), hand = sorted(isEnd && me >= 0 && g.result ? g.result.hands[me] : g.hand).filter(c => !inSt.has(c)); // at the end of the round my leftover cards stay where they were
   const pileSt = staged.find(s => s.pile), noTake = drawP ? whyNoTake() : 'x', canTake = drawP && !noTake;
   const chip = i => { const s = st.seats[i], warn = !isEnd && g.counts[i] <= 3 && E.hasCanasta(g.melds[i & 1]); // can go out soon: the name gets a red frame
     return `<div class="pl ${g.turn === i ? 'turn' : ''} ${s.online ? '' : 'off'} ${warn ? 'warn' : ''}" ${warn ? 'title="יכול/ה לצאת בקרוב"' : ''} data-pl="${i}"><span class="n ${(i & 1) === team ? 'us-c' : 'them-c'}">${s.bot || s.auto ? '🤖' : ''}${esc(s.name)}</span> ${tiny()}${g.counts[i]}${s.online || s.auto ? '' : ' 💤'}</div>`; };
@@ -354,7 +370,7 @@ function renderGame() {
   app.innerHTML = `<div class="bar"><button id="menu">☰</button>${canFs() ? `<button id="fs" aria-label="מסך מלא">${IC.full}</button>` : ''}<div class="sc"><span class="us-c">אנחנו <b dir="ltr">${fmt(g.scores[team])}</b></span><span class="them-c">הם <b dir="ltr">${fmt(g.scores[them])}</b></span></div><span>סיבוב ${g.round}</span></div>
   ${online ? '' : '<div class="off-banner">אין חיבור, מנסה שוב…</div>'}
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
-  <div class="scroll">${isEnd && review ? `<div class="reveal"><b>הקלפים שנשארו ביד</b>${[0, 1, 2, 3].map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
+  <div class="scroll">${isEnd && review ? `<div class="reveal"><b>${me >= 0 ? 'מה נשאר לאחרים ביד' : 'הקלפים שנשארו ביד'}</b>${[0, 1, 2, 3].filter(i => i !== me).map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>קופה ${g.stock}</span></div>
   <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `ערמה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בערמה">${IC.eye}<span>הצצה</span></button>` : ''}
@@ -369,7 +385,7 @@ function renderGame() {
   ${drawP ? `<button id="bDraw">${IC.deck} קופה</button>${sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : ''}`
       : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<span class="hint">הקישו על הערמה כדי לזרוק ${small([...sel][0])}</span>` : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'זורקים: קלף אחד ואז הערמה. מורידים: בוחרים קלפים' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
   const sc = $('.scroll'); fitHand(sc, rows, per, W);
-  if (!store.get('tut') && !navigator.webdriver && me >= 0 && !modal.innerHTML) showTutorial(0); // first table on this device (not in automated tests)
+  if (tourAt >= 0) placeTour(); else if (!store.get('tut') && !navigator.webdriver && drawP && !modal.innerHTML) showTutorial(0); // first own turn on this device (not in automated tests)
   // Cascade spacing: as roomy as the screen allows. Closed canastas follow, so they stay as tall as six cards.
   for (const o of [17, 15, 13, 11.5, 10]) { sc.style.setProperty('--o', o + 'px'); sizeClosed(sc, g, o); if (sc.scrollHeight <= sc.clientHeight + 1) break; }
   sc.scrollTop = scrollTop;
@@ -383,7 +399,7 @@ function renderGame() {
       same.forEach(x => (all ? sel.delete(x) : sel.add(x))); if (opt.vib) navigator.vibrate?.(15); render(); }, 450); };
     e.onpointerup = e.onpointercancel = () => { stop(); if (drag && !drag.ghost) drag = null; }; e.onpointerleave = () => { if (!drag?.ghost) stop(); }; e.oncontextmenu = ev => ev.preventDefault();
     e.onpointermove = ev => { if (drag && drag.el === e) dragMove(ev, stop); };
-    e.onclick = () => { if (Date.now() - lpAt < 400) return; const c = +e.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); render(); };
+    e.onclick = () => { if (isEnd || Date.now() - lpAt < 400) return; const c = +e.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); render(); };
   });
   app.querySelectorAll('[data-m]').forEach(e => (e.onclick = () => { const id = +e.dataset.m; if (sel.size && !isEnd) { if (playP) return addTo(id); const tm = g.melds[team].find(m => m.id === id), pre = staged.find(s => s.to === id)?.cards ?? []; return fits(tm, [...pre, ...sel]) ? stageTo(id, [...sel]) : toast('הקלפים לא מתאימים לסדרה הזו'); } showMeld(g.melds[team].find(m => m.id === id)); }));
   app.querySelectorAll('[data-info]').forEach(e => (e.onclick = () => showMeld(g.melds[them].find(m => m.id === +e.dataset.info))));
@@ -591,17 +607,21 @@ function showHabits(m) {
   close('#x');
 }
 function showMenu() {
-  const g = st.game, t = st.seat < 0 ? 0 : st.seat & 1, sw = (k, l) => `<button class="${opt[k] ? 'sec' : 'ghost'}" data-opt="${k}">${l}: ${opt[k] ? 'פועל' : 'כבוי'}</button>`;
-  modal.innerHTML = `<div class="box"><h2>תפריט</h2>${g.history.length ? `<table><tr><th>סיבוב</th><th>אנחנו</th><th>הם</th></tr>${g.history.map((h, i) => `<tr><td>${i + 1}</td><td dir="ltr">${fmt(h.pts[t])}</td><td dir="ltr">${fmt(h.pts[1 - t])}</td></tr>`).join('')}</table>` : ''}
-  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button class="${store.get('autofs') !== '0' ? 'sec' : 'ghost'}" id="afs">מסך מלא אוטומטי: ${store.get('autofs') !== '0' ? 'פועל' : 'כבוי'}</button></div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button><button id="tutm" class="ghost">סיור באפליקציה</button>${st.seat >= 0 ? '<button id="hb" class="ghost">ההרגלים שלי</button>' : ''}</div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
-  if ($('#nmv')) $('#nmv').onclick = askRename;
+  const g = st.game, t = st.seat < 0 ? 0 : st.seat & 1, me = st.seat >= 0;
+  const sw = (k, l) => `<button class="tog ${opt[k] ? 'on' : 'off'}" data-opt="${k}" aria-pressed="${!!opt[k]}" aria-label="${l}" title="${l}">${IC[k]}</button>`;
+  const sel = (id, label, opts, cur, dis = '') => `<label class="mrow"><span>${label}</span><select id="${id}" ${dis}>${opts.map(([k, v]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`;
+  modal.innerHTML = `<div class="box menu"><button class="mx" id="x" aria-label="סגירה">${IC.close}</button><h2>תפריט</h2>${g.history.length ? `<table><tr><th>סיבוב</th><th>אנחנו</th><th>הם</th></tr>${g.history.map((h, i) => `<tr><td>${i + 1}</td><td dir="ltr">${fmt(h.pts[t])}</td><td dir="ltr">${fmt(h.pts[1 - t])}</td></tr>`).join('')}</table>` : ''}
+  ${levelHtml()}
+  <div class="mrow2">${sel('cso', 'המאמן', Object.entries(COACH_LEVELS).map(([k, v]) => [k, v.name]), coachLvl)}${me ? `<button id="hb" class="mbtn">${IC.chart}ההרגלים שלי</button>` : ''}</div><div class="about">${COACH_LEVELS[coachLvl].about}</div>
+  <div class="togs">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div>
+  <div class="btns"><button id="sh">קישור למשחק</button></div>
+  <div class="btns"><button id="hm" class="ghost">מסך הבית</button></div></div>`;
   $('#cso').onchange = e => { coachLvl = e.target.value; store.set('coachLvl', coachLvl); send({ t: 'coach', off: coachLvl === 'off' }); if (coachLvl === 'off') coachNote = null; showMenu(); };
-  $('#afs').onclick = () => { store.set('autofs', store.get('autofs') !== '0' ? '0' : '1'); showMenu(); };
-  bindLevel(); close('#x'); $('#rl').onclick = showRules; $('#tutm').onclick = () => showTutorial(0, true); if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
+  bindLevel(); close('#x'); if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
   modal.querySelectorAll('[data-opt]').forEach(b => (b.onclick = () => { setOpt(b.dataset.opt, !opt[b.dataset.opt]); if (opt.sound) play('turn'); showMenu(); }));
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };
 }
-const levelHtml = () => `<label style="display:flex;gap:8px;align-items:center;justify-content:center">רמת המחשב: <select id="lvl" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px">${[['easy', 'קל'], ['medium', 'בינוני'], ['hard', 'קשה'], ['bold', 'קשה ושאפתני'], ['wild', 'פרוע'], ['expert', 'קשה מדי']].map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', bold: 'כמו קשה, אבל מעדיף מהלכים שלפעמים מביאים סיבוב גדול במיוחד, גם במחיר קטן בממוצע. זוכר כל קלף שנראה.', wild: 'רודף אחרי סיבובים ענקיים: רווח קטן כמעט לא מעניין אותו, והפסד מפחיד אותו פחות ממה שהוא באמת. זוכר כל קלף שנראה. ניסיוני.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">הצצה בערמה והיסטוריה: <select id="hlp" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px"><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
+const levelHtml = () => `<label class="mrow"><span>רמת המחשב</span><select id="lvl" ${st.seat < 0 ? 'disabled' : ''}>${[['easy', 'קל'], ['medium', 'בינוני'], ['hard', 'קשה'], ['bold', 'קשה ושאפתני'], ['wild', 'פרוע'], ['expert', 'קשה מדי']].map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="about">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', bold: 'כמו קשה, אבל מעדיף מהלכים שלפעמים מביאים סיבוב גדול במיוחד. זוכר כל קלף.', wild: 'רודף אחרי סיבובים ענקיים ומפחד פחות מהפסד. זוכר כל קלף. ניסיוני.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label class="mrow"><span>הצצה בערמה ובהיסטוריה</span><select id="hlp" ${st.seat < 0 ? 'disabled' : ''}><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
 const bindLevel = () => { const hp = $('#hlp'); if (hp) hp.onchange = () => send({ t: 'helpers', on: hp.value === 'on' }); const e = $('#lvl'); if (e) e.onchange = () => { send({ t: 'level', level: e.value }); st.level = e.value; if ($('#hm')) showMenu(); }; };
 const actText = a => (a.type === 'draw' ? 'לקחת מהקופה' : a.type === 'take' ? 'לקחת ערמה' : a.type === 'discard' ? 'לזרוק ' + mini(a.card) : 'להוריד ' + a.ops.map(o => o.cards.map(mini).join('')).join(' | '));
 // The computer's reasons, in a few sentences: only the moments that mattered this round.

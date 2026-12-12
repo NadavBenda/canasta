@@ -21,7 +21,7 @@ const OUT = process.argv[2], PORT = 8479, URL = 'http://127.0.0.1:' + PORT;
     await p.fill('#nm', 'ניצן'); await p.screenshot({ path: OUT + '/arrive-guest.png' }); await p.click('#go'); await p.waitForSelector('.hand .card');
     ok((await st(p)).names[2] === 'ניצן' && (await st(p)).seat === 2, 'guest renamed in place ' + (await st(p)).names);
     await p.reload(); await p.waitForSelector('.hand .card'); ok(!(await p.$('#arrive')), 'no question on the next visit');
-    await p.click('#menu'); await p.click('#nmv'); await p.fill('#rn', 'ניצנית'); await p.click('#rs'); await p.waitForTimeout(400); ok((await st(p)).names[2] === 'ניצנית', 'rename from the menu');
+    await p.click('#menu'); ok(!(await p.$('#nmv')), 'no rename in the menu (the name is chosen on arrival)'); await p.click('#x');
     // 2. the same person from another browser while the first is closed
     await p.context().close(); await new Promise(r => setTimeout(r, 500));
     p = await page('p-other-browser', URL + '/g/aaaaa'); await p.waitForSelector('#arrive'); await p.waitForTimeout(200); await p.fill('#nm', 'ניצן');

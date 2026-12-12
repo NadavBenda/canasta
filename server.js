@@ -122,7 +122,7 @@ const VER = crypto.createHash('md5').update(['app.js', 'engine.js', 'style.css',
 // "very hard" is the hard player with a perfect memory; every other level remembers like a very good person.
 // (Older tables that chose a perfect memory separately count as very hard.)
 // level -> [how it decides, how it remembers, style]. Hard and bold: perfect memory, calibrated vs hard: -36 ± 90 per round (sharp memory: -136 ± 96). Older tables that chose a perfect memory separately count as "too hard".
-const LEVELS = { easy: ['easy', 'human', 'normal'], medium: ['medium', 'human', 'normal'], hard: ['hard', 'good', 'normal'], bold: ['hard', 'perfect', 'bold'], expert: ['hard', 'perfect', 'normal'] };
+const LEVELS = { easy: ['easy', 'human', 'normal'], medium: ['medium', 'human', 'normal'], hard: ['hard', 'good', 'normal'], bold: ['hard', 'perfect', 'bold'], wild: ['hard', 'perfect', 'wild'], expert: ['hard', 'perfect', 'normal'] };
 const levelOf = room => (room.memory === 'perfect' && (room.level || 'hard') === 'hard' ? LEVELS.expert : LEVELS[room.level || 'hard'] || LEVELS.hard);
 const isBot = s => !s.pid || s.auto;
 async function runBots(room) {
@@ -238,7 +238,7 @@ function handle(c, m) {
   if (!c.pid) return;
   if (m.t === 'create') {
     if (Object.keys(rooms).length > 500) return send(c, { t: 'err', m: 'יותר מדי משחקים פתוחים' });
-    const r = { code: code(), seats: [{}, {}, {}, {}], game: null, last: Date.now() };
+    const r = { code: code(), seats: [{}, {}, {}, {}], game: null, last: Date.now(), helpers: false }; // new tables: no peeking at the pile or the history
     c.name = clean(m.name); r.seats[0] = { pid: c.pid, name: c.name }; rooms[r.code] = r; c.room = r; return push(r);
   }
   const room = c.room; if (!room) return;
@@ -269,7 +269,7 @@ function handle(c, m) {
     case 'start': if (seat < 0 || g) return; room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; break;
     case 'helpers': if (seat < 0) return; room.helpers = !!m.on; break;
     case 'memory': if (seat < 0 || !['human', 'perfect'].includes(m.memory)) return; room.memory = m.memory; break;
-    case 'level': if (seat < 0 || !['easy', 'medium', 'hard', 'bold', 'expert'].includes(m.level)) return; room.level = m.level; delete room.memory; break;
+    case 'level': if (seat < 0 || !['easy', 'medium', 'hard', 'bold', 'wild', 'expert'].includes(m.level)) return; room.level = m.level; delete room.memory; break;
     case 'next': if (seat < 0 || g?.phase !== 'roundEnd') return; ready(room, seat); break;
     case 'restart': if (seat < 0 || !g) return; try { E.restartRound(g); } catch (e) { if (!e.rule) throw e; return send(c, { t: 'err', m: e.message }); } room.th = []; room.thRound = g.round;
       room.coach = (room.coach || []).filter(x => x.round !== g.round); room.fed = {}; room._pre = null; room.ready = null; break;
@@ -303,7 +303,7 @@ function handle(c, m) {
   }
   push(room); runBots(room);
 }
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json' };
 const server = http.createServer((q, s) => {
   let u; try { u = decodeURIComponent(q.url.split('?')[0]); } catch { s.writeHead(400); return s.end(); }
   if (u === '/health') return s.end('ok');

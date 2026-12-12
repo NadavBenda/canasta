@@ -45,9 +45,8 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   let p = await page('aaaaa'); // pile first, then cards
   ok(await en(p, '#pile.hot'), 'take enabled although pair+top alone is only 15');
   await p.click('#pile'); await p.waitForTimeout(300); ok(await p.$('.stack.chosen'), 'pile is marked after pressing it first');
-  ok(!(await en(p, '#open')), 'confirm disabled before choosing'); ok(/בוחרים/.test(await p.textContent('.status')), 'asks which cards go with the top card: ' + await p.textContent('.status'));
-  await tap(p, [id(6, 0), id(6, 1)]); await p.click('#pile'); await p.waitForTimeout(120);
-  ok((await p.textContent('.tot')).trim().startsWith('15/50'), 'the chosen pair joins the top card: ' + await p.textContent('.tot')); await p.screenshot({ path: OUT + '/open1.png' });
+  ok(!(await en(p, '#open')), 'confirm disabled before the minimum');
+  ok((await p.textContent('.tot')).trim().startsWith('15/50'), 'exactly two sixes (the wild is no choice to make): the pair joins the top card by itself: ' + await p.textContent('.tot')); await p.screenshot({ path: OUT + '/open1.png' });
   await tap(p, [...K, W]); await p.click('#bMeld'); await p.waitForTimeout(100);
   ok((await p.textContent('.tot')).trim().startsWith('65/50'), 'total counts the extra group: ' + (await p.textContent('.tot')));
   await p.screenshot({ path: OUT + '/open2.png' }); await p.click('#open'); await p.waitForTimeout(3500);
@@ -59,7 +58,7 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   s = await mine(p); ok(s.melds.length === 2 && s.phase === 'play', 'opened ' + JSON.stringify(s));
 
   p = await page('ccccc'); // group prepared first, then pile; then cancel and draw
-  await tap(p, K); await p.click('#bMeld'); await p.waitForTimeout(80); ok((await p.textContent('.tot')).includes('30/50 (חסר 20)'), 'preparing before drawing shows what is missing: ' + await p.textContent('.tot')); await p.click('#pile'); await p.waitForTimeout(80); await tap(p, [id(6, 0), id(6, 1)]); await p.click('#pile'); await p.waitForTimeout(100);
+  await tap(p, K); await p.click('#bMeld'); await p.waitForTimeout(80); ok((await p.textContent('.tot')).includes('30/50 (חסר 20)'), 'preparing before drawing shows what is missing: ' + await p.textContent('.tot')); await p.click('#pile'); await p.waitForTimeout(100);
   ok((await p.textContent('.tot')).trim().startsWith('45/50'), 'prepared group + pile = 45'); ok(!(await en(p, '#open')), 'not enough yet');
   await tap(p, [W]); await p.click('[data-st="1"]'); await p.waitForTimeout(100); ok(await en(p, '#open'), 'adding a wild to a prepared group: ' + (await p.textContent('.tot')));
   await p.click('#unst'); await p.click('#bDraw'); await p.waitForTimeout(1500); s = await mine(p); ok(s.phase === 'play' && s.melds.length === 0, 'cancel and draw ' + JSON.stringify(s));

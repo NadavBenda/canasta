@@ -147,7 +147,7 @@ async function showRed3(e, b) {
 }
 function endSound(g, seat) { const t = seat < 0 ? 0 : seat & 1, d = g.result.teams[t].total - g.result.teams[1 - t].total; buzz([60, 60, 120]);
   play(g.phase === 'gameOver' ? (g.winner === t ? 'final' : 'lose') : d >= 0 ? 'win' : 'lose'); }
-const order = (cs, type) => cs.sort((a, b) => (type === 'seq' ? RANK[a] - RANK[b] : isWild(a) - isWild(b)));
+const order = (cs, type) => cs.sort((a, b) => (type === 'seq' ? RANK[a] - RANK[b] : isWild(b) - isWild(a))); // wilds first = underneath; the card in full view is the set's rank
 const seatEl = s => (s === st.seat ? $('.hand') : $(`[data-pl="${s}"]`));
 function fly(from, to, url, dur, url2, delay = 0, corner) {
   if (!opt.anim || !from || !to) return Promise.resolve();
@@ -170,6 +170,12 @@ function toggleMark() {
   store.set(`mk:${st.code}:${st.seat}`, JSON.stringify({ r: st.game.round, m: marks })); sel.clear(); render();
 }
 // ---------- rendering ----------
+// The pile: wilds that were thrown into it lie sideways under the top card (one above the other), as at a real table
+function pileFace(g) {
+  if (g.pileTop < 0) return '<div class="pilew"><div class="face slot"></div></div>';
+  const ws = (g.pileCards || []).filter(isWild).slice(-3), topWild = isWild(g.pileTop);
+  return `<div class="pilew">${ws.map((c, i) => `<div class="side" style="top:${12 + (i - (ws.length - 1) / 2) * 14}px">${face(c)}</div>`).join('')}${topWild ? '' : `<div class="up">${face(g.pileTop)}</div>`}</div>`;
+}
 function meldHtml(m, t, cls = '', attr = '') {
   const n = m.cards.length, w = E.countWild(m.cards), can = n >= 7, k = can ? (m.type === 'seq' ? 'rise' : w ? 'dirty' : 'clean') : '';
   const cs = order(m.cards.slice(), m.type), top = m.type === 'seq' ? cs[cs.length - 1] : cs.find(c => !isWild(c)) ?? cs[0];
@@ -206,7 +212,8 @@ function render() { app.classList.remove('reviewing');
 }
 function renderHome() {
   modal.innerHTML = '';
-  app.innerHTML = `<div class="home"><h1>🃏 קנסטה</h1><input id="nm" maxlength="14" placeholder="השם שלך" value="${esc(isGuest(name) ? '' : name)}"><button id="new">משחק חדש</button>${store.get('last') ? '<button class="sec" id="lastg">לחזור למשחק האחרון</button>' : ''}<button class="ghost" id="rules">החוקים</button>${online ? '' : '<div>מתחבר…</div>'}</div>`;
+  app.innerHTML = `<div class="home"><div class="brand"><img src="/logo.svg" alt="" class="logo"><div><h1>קנסטה</h1><div class="by">לפי חוקי הבית של משפחת שטרן</div></div></div><input id="nm" maxlength="14" placeholder="השם שלך" value="${esc(isGuest(name) ? '' : name)}"><button id="new">משחק חדש</button>${store.get('last') ? '<button class="sec" id="lastg">לחזור למשחק האחרון</button>' : ''}<button class="ghost" id="rules">החוקים</button><button class="ghost" id="tut">איך משחקים</button>${online ? '' : '<div>מתחבר…</div>'}<div class="credit"><img src="/us.jpg" alt="נדב וניצן"><span>פותח ע״י נדב וניצן</span></div></div>`;
+  $('#tut').onclick = () => showTutorial(0, true);
   if ($('#lastg')) $('#lastg').onclick = () => { code = store.get('last'); send({ t: 'hello', pid, name, code }); };
   $('#new').onclick = () => { if (isGuest($('#nm').value.trim())) { $('#nm').focus(); return toast('קודם כותבים שם'); } name = $('#nm').value.trim(); store.set('name', name); send({ t: 'create', name }); };
   $('#rules').onclick = showRules;
@@ -215,11 +222,11 @@ function renderHome() {
 function renderArrive() {
   const g = st.game, me = st.seat, free = i => st.seats[i].bot, back = i => !st.seats[i].bot && !st.seats[i].online;
   if (me < 0 && (pickSeat == null || !(free(pickSeat) || back(pickSeat)))) pickSeat = [2, 0, 1, 3].find(free) ?? [0, 1, 2, 3].find(back) ?? null;
-  const list = st.seats.map((s, i) => `<button class="seat s${i} ${(i & 1) ? 'them' : 'us'} ${me < 0 && pickSeat === i ? 'picked' : ''}" data-pick="${i}" ${me < 0 && (free(i) || back(i)) ? '' : 'disabled'}><b>${s.bot ? '🤖 מחשב' : esc(s.name)}</b><span>${i === me ? 'המקום שלך' : s.bot ? 'פנוי' : s.online ? 'מחובר/ת' : 'לא מחובר/ת'}</span></button>`).join('');
+  const list = st.seats.map((s, i) => `<button class="seat s${i} ${(i & 1) ? 'them' : 'us'} ${me < 0 && pickSeat === i ? 'picked' : ''}" data-pick="${i}" ${me < 0 && (free(i) || back(i)) ? '' : 'disabled'}><b>${s.bot ? '🤖 ' + esc(s.name) : esc(s.name)}</b><span>${i === me ? 'המקום שלך' : s.bot ? 'פנוי' : s.online ? 'מחובר/ת' : 'לא מחובר/ת'}</span></button>`).join('');
   const note = me >= 0 ? '' : pickSeat == null ? 'השולחן מלא. אפשר לצפות.' : back(pickSeat) ? `חוזרים למקום של ${esc(st.seats[pickSeat].name)} (אם זה המקום שלך)` : g ? 'המשחק כבר התחיל. לוקחים את המקום של המחשב.' : 'השותפים יושבים זה מול זה.';
   if (!$('#arrive')) { // build once, so typing is never interrupted
     modal.innerHTML = '';
-    app.innerHTML = `<div class="home" id="arrive"><h1>🃏 קנסטה</h1><b>מה השם שלך?</b><input id="nm" maxlength="14" autocomplete="off" placeholder="השם שלך" value="${esc(isGuest(name) ? '' : name)}"><b>מי בשולחן</b><div class="seats"></div><div id="note" style="font-size:13px"></div><button id="go">להיכנס</button><button class="ghost" id="watch">רק לצפות</button></div>`;
+    app.innerHTML = `<div class="home" id="arrive"><div class="brand"><img src="/logo.svg" alt="" class="logo"><div><h1>קנסטה</h1><div class="by">לפי חוקי הבית של משפחת שטרן</div></div></div><b>מה השם שלך?</b><input id="nm" maxlength="14" autocomplete="off" placeholder="השם שלך" value="${esc(isGuest(name) ? '' : name)}"><b>מי בשולחן</b><div class="seats"></div><div id="note" style="font-size:13px"></div><button id="go">להיכנס</button><button class="ghost" id="watch">רק לצפות</button><div class="credit"><img src="/us.jpg" alt="נדב וניצן"><span>פותח ע״י נדב וניצן</span></div></div>`;
     $('#nm').oninput = () => upd();
     $('#nm').onkeydown = e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); };
     $('#go').onclick = () => { name = $('#nm').value.trim(); store.set('name', name);
@@ -239,16 +246,16 @@ function renderLobby() {
   const url = location.origin + '/g/' + st.code, me = st.seat, myTeam = me < 0 ? 0 : me & 1;
   const old = $('#nm')?.value;
   app.innerHTML = `<div class="home"><h2>השולחן</h2>${me < 0 ? `<input id="nm" maxlength="14" placeholder="השם שלך" value="${esc(old ?? name)}">` : ''}
-  <div class="seats">${st.seats.map((s, i) => `<div class="seat s${i} ${(i & 1) === myTeam ? 'us' : 'them'}">${s.bot ? `🤖 <span>מחשב</span><button data-sit="${i}">${me < 0 ? 'לשבת' : 'לעבור'}</button>` : `<b>${esc(s.name)}</b>${i === me ? '(אני)' : s.online ? 'מחובר/ת' : 'לא מחובר/ת'}`}</div>`).join('')}</div>
-  <div style="font-size:13px">השותפים יושבים זה מול זה. מקום פנוי = שחקן מחשב.</div>
-  ${levelHtml()}<button class="sec" id="share">שליחת קישור להזמנה</button><div style="direction:ltr;font-size:13px;user-select:text;-webkit-user-select:text">${esc(url)}</div>
+  <div class="seats">${st.seats.map((s, i) => `<div class="seat s${i} ${(i & 1) === myTeam ? 'us' : 'them'}">${s.bot ? `🤖 <span>${esc(s.name)}</span><button data-sit="${i}">לשבת כאן</button>` : `<b>${esc(s.name)}</b>${i === me ? '(אני)' : s.online ? 'מחובר/ת' : 'לא מחובר/ת'}`}</div>`).join('')}</div>
+  <div style="font-size:13px">השותפים יושבים זה מול זה (אותו צבע). מקום שאף אחד לא תפס משוחק על ידי המחשב.</div>
+  ${levelHtml()}<button class="sec" id="share">להזמין חברים לשולחן</button>
   ${me >= 0 ? '<button id="start">להתחיל!</button>' : ''}<button class="ghost" id="rules">החוקים</button></div>`;
   $('#rules').onclick = showRules;
   app.querySelectorAll('[data-sit]').forEach(b => (b.onclick = () => { if (me < 0) { name = $('#nm').value.trim() || 'אורח'; store.set('name', name); } send({ t: 'sit', seat: +b.dataset.sit, name }); }));
   $('#share').onclick = () => share(url); bindLevel();
   if ($('#start')) $('#start').onclick = () => send({ t: 'start' });
 }
-async function share(url) { try { if (navigator.share) return await navigator.share({ title: 'קנסטה', text: 'בואו לשחק קנסטה', url }); } catch (e) { if (e.name === 'AbortError') return; }
+async function share(url) { try { if (navigator.share) return await navigator.share({ title: 'קנסטה', text: 'בואו לשחק איתי קנסטה (לפי חוקי הבית של משפחת שטרן). נכנסים מהקישור:', url }); } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); } catch { toast(url); } }
 
 const fits = (m, cards) => { if (m.type === 'seq' && m.cards.length + cards.length > 7) return false; const k = E.classify([...m.cards, ...cards]); return k && k.type === m.type; };
@@ -299,6 +306,28 @@ function whyNoTake() { // null when taking the pile is possible
 const stagedVal = () => E.sumVal(staged.flatMap(s => s.cards)) + (staged.some(s => s.pile) ? E.VAL[st.game.pileTop] : 0);
 const groupCards = s => (s.pile ? [st.game.pileTop, ...s.cards] : s.cards);
 
+// ---- first visit: a short tutorial; fullscreen on the first touch; installing as an app ----
+let installEv = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; });
+const standalone = () => matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+addEventListener('pointerdown', () => { if (store.get('autofs') !== '0' && !navigator.webdriver && canFs() && !document.fullscreenElement && !standalone()) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); }, { once: true });
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const TUT = [
+  ['🃏', 'ברוכים הבאים', 'משחק קנסטה לפי חוקי הבית של משפחת שטרן: בזוגות, כל אחד מהטלפון שלו, מול חברים או מול המחשב. חמש שניות של הסבר.'],
+  ['📱', 'מסך מלא', () => (standalone() ? 'המשחק כבר פתוח כאפליקציה. מעולה.' : `הכי נוח לשחק כאפליקציה, על כל המסך. ${IOS ? 'באייפון: בספארי לוחצים על כפתור השיתוף (ריבוע עם חץ) ובוחרים "הוספה למסך הבית".' : installEv ? 'לוחצים "להתקין" למטה.' : 'בכרום: תפריט ⋮ ← "התקנת אפליקציה" או "הוספה למסך הבית".'} אחר כך פותחים מהאייקון שעל המסך.`)],
+  ['🂠', 'מתחילים תור', 'לוקחים קלף מהקופה, או מקישים על הערמה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
+  ['⬇️', 'להוריד', 'בוחרים קלפים ביד (לחיצה ארוכה בוחרת את כל הקלפים מאותו מספר) ולוחצים "להוריד". אפשר להכין סדרות גם כשזה לא התור שלך. טעית? "↩ ביטול הורדה" עד שזורקים.'],
+  ['🗑️', 'לזרוק', 'בוחרים קלף אחד ומקישים על הערמה (היא מסומנת במסגרת אדומה), או גוררים את הקלף אליה. זה מסיים את התור.'],
+  ['☰', 'עוד בתפריט', 'החוקים המלאים, רמת המחשב, המאמן שמעיר על זריקות ("רק כשחשוב" כברירת מחדל), וההרגלים שלך לאורך המשחקים.'],
+];
+function showTutorial(i = 0, again = false) {
+  const [art, title, text] = TUT[i], last = i === TUT.length - 1, body = typeof text === 'function' ? text() : text;
+  modal.innerHTML = `<div class="box tut"><div class="art">${art}</div><h2>${title}</h2><p>${body}</p>${i === 1 && installEv && !standalone() ? '<div class="btns"><button id="inst">להתקין</button></div>' : ''}${i === 1 && canFs() && !standalone() ? '<div class="btns"><button class="sec" id="fsn">למסך מלא עכשיו</button></div>' : ''}
+    <div class="steps">${TUT.map((_, k) => (k === i ? '●' : '○')).join('')}</div><div class="btns"><button id="nxt">${last ? 'יאללה, לשחק' : 'הבא'}</button>${last ? '' : '<button class="ghost" id="skp">דלג</button>'}</div></div>`;
+  const done = () => { store.set('tut', '1'); modal.innerHTML = ''; if (st?.game) render(); };
+  $('#nxt').onclick = () => (last ? done() : showTutorial(i + 1, again)); if ($('#skp')) $('#skp').onclick = done;
+  if ($('#inst')) $('#inst').onclick = async () => { installEv.prompt(); await installEv.userChoice.catch(() => {}); installEv = null; showTutorial(i, again); };
+  if ($('#fsn')) $('#fsn').onclick = () => fullscreen();
+}
 function renderGame() {
   const g = st.game, me = st.seat, base = me < 0 ? 0 : me, team = base & 1, them = 1 - team;
   const isEnd = g.phase === 'roundEnd' || g.phase === 'gameOver', myTurn = me >= 0 && g.turn === me && !busy && !isEnd, drawP = myTurn && g.phase === 'draw', playP = myTurn && g.phase === 'play';
@@ -327,7 +356,7 @@ function renderGame() {
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>הקלפים שנשארו ביד</b>${[0, 1, 2, 3].map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>קופה ${g.stock}</span></div>
-  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${g.pileTop >= 0 ? face(g.pileTop) : '<div class="face slot"></div>'}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `ערמה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `ערמה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? `<br>צריך ${2 + g.pileWild}` : ''}`}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בערמה">${IC.eye}<span>הצצה</span></button>` : ''}
   <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${g.log.filter(e => e.t !== 'draw').slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
@@ -340,6 +369,7 @@ function renderGame() {
   ${drawP ? `<button id="bDraw">${IC.deck} קופה</button>${sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : ''}`
       : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<span class="hint">הקישו על הערמה כדי לזרוק ${small([...sel][0])}</span>` : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'זורקים: קלף אחד ואז הערמה. מורידים: בוחרים קלפים' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
   const sc = $('.scroll'); fitHand(sc, rows, per, W);
+  if (!store.get('tut') && !navigator.webdriver && me >= 0 && !modal.innerHTML) showTutorial(0); // first table on this device (not in automated tests)
   // Cascade spacing: as roomy as the screen allows. Closed canastas follow, so they stay as tall as six cards.
   for (const o of [17, 15, 13, 11.5, 10]) { sc.style.setProperty('--o', o + 'px'); sizeClosed(sc, g, o); if (sc.scrollHeight <= sc.clientHeight + 1) break; }
   sc.scrollTop = scrollTop;
@@ -477,7 +507,7 @@ function takePile() {
   if (cards.length < need) {
     if (m.length < need && run) return stagePile(run); // only the rising canasta can take it
     // a real choice (more matching cards than needed, wilds, or a run too): the person picks what goes with the top card
-    if (m.length > need || g.hand.some(isWild) || run) {
+    if (m.length > need || run) { // a wild alone is no choice to make: the naturals are picked, a wild can be added with a tap
       const pick = [...sel].filter(c => isWild(c) || RANK[c] === RANK[top]);
       staged = [{ pile: true, cards: pick }, ...staged.filter(s => !s.pile)]; pick.forEach(c => sel.delete(c));
       toast(`בוחרים מהיד ${rk(RANK[top])} (לפחות ${need}) ומקישים על הערמה`); return render();
@@ -562,15 +592,16 @@ function showHabits(m) {
 }
 function showMenu() {
   const g = st.game, t = st.seat < 0 ? 0 : st.seat & 1, sw = (k, l) => `<button class="${opt[k] ? 'sec' : 'ghost'}" data-opt="${k}">${l}: ${opt[k] ? 'פועל' : 'כבוי'}</button>`;
-  modal.innerHTML = `<div class="box"><h2>תפריט</h2><table><tr><th>סיבוב</th><th>אנחנו</th><th>הם</th></tr>${g.history.map((h, i) => `<tr><td>${i + 1}</td><td dir="ltr">${fmt(h.pts[t])}</td><td dir="ltr">${fmt(h.pts[1 - t])}</td></tr>`).join('')}</table>
-  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button>${st.seat >= 0 ? '<button id="hb" class="ghost">ההרגלים שלי</button>' : ''}</div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
+  modal.innerHTML = `<div class="box"><h2>תפריט</h2>${g.history.length ? `<table><tr><th>סיבוב</th><th>אנחנו</th><th>הם</th></tr>${g.history.map((h, i) => `<tr><td>${i + 1}</td><td dir="ltr">${fmt(h.pts[t])}</td><td dir="ltr">${fmt(h.pts[1 - t])}</td></tr>`).join('')}</table>` : ''}
+  ${levelHtml()}<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">המאמן: <select id="cso" style="font:inherit;padding:6px;border-radius:8px">${Object.entries(COACH_LEVELS).map(([k, v]) => `<option value="${k}" ${coachLvl === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${COACH_LEVELS[coachLvl].about}</div><div class="btns">${sw('sound', 'צלילים')}${sw('vib', 'רטט')}${sw('anim', 'הנפשות')}</div><div class="btns"><button class="${store.get('autofs') !== '0' ? 'sec' : 'ghost'}" id="afs">מסך מלא אוטומטי: ${store.get('autofs') !== '0' ? 'פועל' : 'כבוי'}</button></div><div class="btns"><button id="sh">קישור למשחק</button><button id="rl" class="ghost">החוקים</button><button id="tutm" class="ghost">איך משחקים</button>${st.seat >= 0 ? '<button id="hb" class="ghost">ההרגלים שלי</button>' : ''}</div><div class="btns"><button id="hm" class="ghost">מסך הבית</button>${st.seat >= 0 ? '<button id="nmv" class="ghost">שינוי שם</button>' : ''}<button id="x" class="ghost">סגירה</button></div></div>`;
   if ($('#nmv')) $('#nmv').onclick = askRename;
   $('#cso').onchange = e => { coachLvl = e.target.value; store.set('coachLvl', coachLvl); send({ t: 'coach', off: coachLvl === 'off' }); if (coachLvl === 'off') coachNote = null; showMenu(); };
-  bindLevel(); close('#x'); $('#rl').onclick = showRules; if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
+  $('#afs').onclick = () => { store.set('autofs', store.get('autofs') !== '0' ? '0' : '1'); showMenu(); };
+  bindLevel(); close('#x'); $('#rl').onclick = showRules; $('#tutm').onclick = () => showTutorial(0, true); if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
   modal.querySelectorAll('[data-opt]').forEach(b => (b.onclick = () => { setOpt(b.dataset.opt, !opt[b.dataset.opt]); if (opt.sound) play('turn'); showMenu(); }));
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };
 }
-const levelHtml = () => `<label style="display:flex;gap:8px;align-items:center;justify-content:center">רמת המחשב: <select id="lvl" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px">${[['easy', 'קל'], ['medium', 'בינוני'], ['hard', 'קשה'], ['bold', 'קשה ושאפתני'], ['expert', 'קשה מדי']].map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', bold: 'כמו קשה, אבל מעדיף מהלכים שלפעמים מביאים סיבוב גדול במיוחד, גם במחיר קטן בממוצע. זוכר כל קלף שנראה.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">הצצה בערמה והיסטוריה: <select id="hlp" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px"><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
+const levelHtml = () => `<label style="display:flex;gap:8px;align-items:center;justify-content:center">רמת המחשב: <select id="lvl" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px">${[['easy', 'קל'], ['medium', 'בינוני'], ['hard', 'קשה'], ['bold', 'קשה ושאפתני'], ['wild', 'פרוע'], ['expert', 'קשה מדי']].map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div style="font-size:12px;text-align:center;opacity:.8">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', bold: 'כמו קשה, אבל מעדיף מהלכים שלפעמים מביאים סיבוב גדול במיוחד, גם במחיר קטן בממוצע. זוכר כל קלף שנראה.', wild: 'רודף אחרי סיבובים ענקיים: רווח קטן כמעט לא מעניין אותו, והפסד מפחיד אותו פחות ממה שהוא באמת. זוכר כל קלף שנראה. ניסיוני.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px">הצצה בערמה והיסטוריה: <select id="hlp" ${st.seat < 0 ? 'disabled' : ''} style="font:inherit;padding:6px;border-radius:8px"><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
 const bindLevel = () => { const hp = $('#hlp'); if (hp) hp.onchange = () => send({ t: 'helpers', on: hp.value === 'on' }); const e = $('#lvl'); if (e) e.onchange = () => { send({ t: 'level', level: e.value }); st.level = e.value; if ($('#hm')) showMenu(); }; };
 const actText = a => (a.type === 'draw' ? 'לקחת מהקופה' : a.type === 'take' ? 'לקחת ערמה' : a.type === 'discard' ? 'לזרוק ' + mini(a.card) : 'להוריד ' + a.ops.map(o => o.cards.map(mini).join('')).join(' | '));
 // The computer's reasons, in a few sentences: only the moments that mattered this round.

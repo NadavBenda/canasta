@@ -419,7 +419,7 @@ export function thinkWhy(v, budget, level = 'hard', memory = 'human', style = 'n
   WHY = [];
   try {
     // easy: weak parameters. medium: the plain heuristic. hard: full Monte-Carlo. bold: the same, leaning towards big rounds.
-    const a = level === 'easy' ? decide(v, EASY) : level === 'medium' ? decide(v) : think(v, budget, style === 'bold' ? { ...DEFAULTS, ...BOLD } : DEFAULTS);
+    const a = level === 'easy' ? decide(v, EASY) : level === 'medium' ? decide(v) : think(v, budget, style === 'bold' ? { ...DEFAULTS, ...BOLD } : style === 'wild' ? { ...DEFAULTS, ...WILD } : DEFAULTS);
     let why = [];
     try { why = explain(v, a, WHY); } catch (e) { console.error('explain', e); }
     return { a, why };
@@ -429,6 +429,8 @@ export function thinkWhy(v, budget, level = 'hard', memory = 'human', style = 'n
 // bold, calibrated (same search as hard, 2,200 rounds each): a=0.5 p=1.5 vs hard +33 ± 32 per round; rounds of 2000+ 12.4% vs 10.5%,
 // 2500+ 6.4% vs 4.9%, 3000+ 2.7% vs 1.7%; negative rounds unchanged. (a=1 cost 55-83 per round.)
 export const BOLD = { bold: { a: 0.5, p: 1.5 } };
+// wild: indifferent to small gains, very hungry for big ones (p=2), and shrugs off losses like the exponential utility (λ=0.6)
+export const WILD = { bold: { a: 0.5, p: 2, lam: 0.6 } };
 // the computer players' simulations: cut 24 moves after the studied move + the learned evaluation, as for the coach (null: to the end of the round)
 export const BOT = { h: 24, hold: [2, 5] };
 export const EASY = { ...DEFAULTS, openWilds: 1, pileCard: 0, keepPairs: 1, seqKeep: 0.3, minTake: 3 };
@@ -543,7 +545,8 @@ const posValue = (g, T) => value(g, T) + posFeats(g, T).reduce((s, x, i) => s + 
 const SWW = [1054.5130267040458,6.85340786483031e-14,-9.20647534951957e-13,-49.998271899491336,-49.998271899510904,-23.844022401602274,-23.844022401581267,332.83519473369245,332.83519473355506,8.655305655834882,8.655305655835564,7.301823477825252,7.301823477824055,-2.7237776477888998e-14,-73.39772334655756,-428.9401231823748,-428.9401231823781,31.974627998797835,31.974627998794915,-123.23113554493142,-123.23113554493126,155.14630789454583,155.1463078944977];
 const posSigma = (g, T) => Math.max(150, posFeats(g, T).reduce((s, x, i) => s + x * SWW[i], 0)) * 1.2533;
 // Bold utility of a gain g (points more than where the deal stood when the move was chosen): losses at face value, big gains count extra.
-const boldU = (g, B) => g + B.a * 1000 * Math.pow(Math.max(0, g) / 1000, B.p);
+// wild: below zero like the exponential utility (a loss counts less than its points), above zero the power part
+const boldU = (g, B) => (g < 0 && B.lam ? (Math.exp(B.lam * g / 1000) - 1) * 1000 / B.lam : g + B.a * 1000 * Math.pow(Math.max(0, g) / 1000, B.p));
 // E[u] for a position whose rest of the round is ~ N(μ, σ²): 10-point Gauss-Hermite (the convexity sees the swing that is still to come)
 const GH = [[0.3429013272, 0.6108626337], [1.0366108298, 0.2401386111], [1.7566836493, 0.0338743945], [2.5327316742, 0.0013436457], [3.4361591188, 0.0000076404]];
 function boldEval(g, T, B) {

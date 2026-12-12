@@ -111,7 +111,7 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 /* brand on the first screens */
 .brand{display:flex;align-items:center;justify-content:center;gap:14px;direction:rtl}.brand .logo{width:72px;height:72px;border-radius:16px;box-shadow:0 2px 8px #0005}
 .brand h1{margin:0;line-height:1}.brand .by{font-size:13px;opacity:.85;margin-top:4px}
-.credit{display:flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;opacity:.85;margin-top:auto;padding-top:22px}.credit figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:3px}.credit img{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid #f2c14e}.credit figcaption{font-size:10.5px;opacity:.8}
+.credit{display:flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;opacity:.85;margin-top:auto;padding-top:22px}.credit img{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid #f2c14e}.credit div{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.credit small{font-size:11px;opacity:.8}
 /* the pile keeps one size; wilds inside lie sideways */
 .pilew{position:relative;width:44px;height:63px;margin:0 auto}.pilew .up{position:relative;z-index:2}.pilew .up .face{width:44px;height:63px}
 .pilew .side{position:absolute;left:-9.5px;width:63px;height:44px;z-index:1}.pilew .side .face{position:absolute;left:9.5px;top:-9.5px;width:44px;height:63px;transform:rotate(90deg)}

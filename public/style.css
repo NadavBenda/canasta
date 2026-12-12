@@ -31,7 +31,7 @@ input{font:inherit;padding:12px;border-radius:10px;border:0;width:100%;text-alig
 .meld.target{box-shadow:0 0 0 3px #f2c14e,0 0 14px 3px #f2c14e}.meld.flash{animation:fl .3s ease-in-out 3 alternate}
 @keyframes fl{from{filter:none}to{filter:brightness(1.350) drop-shadow(0 0 9px #fff);transform:scale(1.070)}}
 .mid{display:flex;align-items:center;justify-content:center;gap:10px;padding:3px;direction:ltr}
-.stack{width:84px;box-sizing:border-box;text-align:center;font-size:12px;direction:rtl;border-radius:9px;padding:3px 5px;flex:none}.stack span{display:block;white-space:nowrap}.stack .face{width:44px;height:63px;display:block;margin:0 auto}
+.stack{width:96px;box-sizing:border-box;text-align:center;font-size:12px;direction:rtl;border-radius:9px;padding:3px 5px;flex:none}.stack span{display:block;white-space:nowrap}.stack .face{width:44px;height:63px;display:block;margin:0 auto}
 .stack.hot{background:#ffffff26;box-shadow:0 0 0 2px #f2c14e}.stack.chosen{box-shadow:0 0 0 4px #41d17e;background:#41d17e44}
 .slot{background:#0003;border:2px dashed #ffffff55;border-radius:7px}
 .log{font-size:12px;flex:1;min-width:0;direction:rtl;line-height:20px;max-height:80px;overflow:hidden}
@@ -109,12 +109,13 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .hand .card.ghost{visibility:hidden}
 
 /* brand on the first screens */
-.brand{display:flex;align-items:center;justify-content:center;gap:14px;direction:rtl}.brand .logo{width:72px;height:72px;border-radius:16px;box-shadow:0 2px 8px #0005}
+.brand{display:flex;align-items:center;justify-content:center;gap:14px;direction:rtl}.brand .logo{width:82px;height:82px}
 .brand h1{margin:0;line-height:1}.brand .by{font-size:13px;opacity:.85;margin-top:4px}
 .credit{display:flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;opacity:.85;margin-top:auto;padding-top:22px}.credit img{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid #f2c14e}.credit div{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.credit small{font-size:11px;opacity:.8}
 /* the pile keeps one size; wilds inside lie sideways */
 .pilew{position:relative;width:44px;height:63px;margin:0 auto}.pilew .up{position:relative;z-index:2}.pilew .up .face{width:44px;height:63px}
-.pilew .side{position:absolute;left:-9.5px;width:63px;height:44px;z-index:1}.pilew .side .face{position:absolute;left:9.5px;top:-9.5px;width:44px;height:63px;transform:rotate(90deg)}
-.stack span{height:2.6em;white-space:normal;line-height:1.25}
+.pilew .side{position:absolute;left:6px;width:63px;height:44px;z-index:1}.pilew .side .face{position:absolute;left:9.5px;top:-9.5px;width:44px;height:63px;transform:rotate(90deg)}
+.stack span{height:1.35em;white-space:nowrap;line-height:1.35;font-size:11.5px}
 /* the tutorial */
 .tut .art{font-size:44px;text-align:center;margin:6px 0}.tut p{font-size:15px;line-height:1.5}.tut .steps{text-align:center;letter-spacing:6px;opacity:.6}
+.row2{display:flex;gap:10px}.row2 button{flex:1;padding-inline:4px}

@@ -33,6 +33,19 @@ const S = {
   win: () => [[523, 0], [659, .13], [784, .26], [1047, .39], [784, .39], [659, .39]].forEach(([f, a]) => tone(f, a, .5, .13, 'triangle')),
   lose: () => [[494, 0], [440, .18], [370, .36]].forEach(([f, a]) => tone(f, a, .4, .13, 'triangle')),
   final: () => [523, 523, 523, 698, 880, 784, 880, 1047].forEach((f, i) => tone(f, i * .14, .4, .14, 'triangle')),
+  victory: () => { // fanfare, a big chord with a cymbal, then applause
+    [[392, 0, .12], [392, .13, .12], [392, .26, .12], [523, .4, .5], [466, .62, .2], [523, .84, .2], [659, 1.06, .9]].forEach(([f, at, d]) => { tone(f, at, d, .12, 'sawtooth'); tone(f * 2, at, d, .05, 'triangle'); });
+    for (const f of [523, 659, 784, 1047]) tone(f, 1.06, 1.4, .06, 'triangle');
+    noise(1.06, 1.2, 6000, .25, .5, 3000);
+    for (let i = 0; i < 70; i++) noise(1.3 + Math.random() * 2.2, .03, 1500 + Math.random() * 2500, .12 * (1 - i / 90), 1.5);
+  },
+  defeat: () => { // the sad trombone: wah, wah, wah, waaah
+    [[392, 370, 0, .42], [370, 349, .48, .42], [349, 330, .96, .42]].forEach(([f, to, at, d]) => tone(f / 2, at, d, .16, 'sawtooth', to / 2));
+    const t = ctx.currentTime + 1.46, o = ctx.createOscillator(), l = ctx.createOscillator(), lg = ctx.createGain(), g = ctx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = 155; l.frequency.value = 6; lg.gain.value = 5; l.connect(lg).connect(o.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(.16, t + .02); g.gain.setValueAtTime(.16, t + 1); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+    o.connect(g).connect(ctx.destination); o.start(t); l.start(t); o.stop(t + 1.7); l.stop(t + 1.7);
+  },
   error: () => { tone(220, 0, .1, .1, 'square'); tone(180, .1, .12, .1, 'square'); },
 };
 export const log = []; // what was played lately (used by tests)

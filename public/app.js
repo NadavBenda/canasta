@@ -146,7 +146,39 @@ async function showRed3(e, b) {
   $(`[data-zone="${t}"] .r3`)?.classList.add('pop'); await sleep(350);
 }
 function endSound(g, seat) { const t = seat < 0 ? 0 : seat & 1, d = g.result.teams[t].total - g.result.teams[1 - t].total; buzz([60, 60, 120]);
-  play(g.phase === 'gameOver' ? (g.winner === t ? 'final' : 'lose') : d >= 0 ? 'win' : 'lose'); }
+  if (g.phase === 'gameOver') return celebrate(seat < 0 ? null : g.winner === t, g, t);
+  play(d >= 0 ? 'win' : 'lose'); }
+// End of the whole game: a big banner over everything, confetti for a win, slowly falling suits for a loss, and its own sound.
+function celebrate(win, g, t) {
+  play(win === false ? 'defeat' : 'victory'); buzz(win === false ? [300, 120, 300, 120, 700] : [80, 60, 80, 60, 80, 60, 400]);
+  const names = k => [0, 1, 2, 3].filter(i => (i & 1) === k).map(i => esc(N(i))).join(' ו');
+  const w = g.winner, sc = `<b dir="ltr">${fmt(g.scores[t])}</b> : <b dir="ltr">${fmt(g.scores[1 - t])}</b>`;
+  const el = document.createElement('div'); el.className = 'party ' + (win === false ? 'lost' : 'won');
+  el.innerHTML = `<canvas></canvas><div class="pbox"><div class="big">${win === false ? '🤝' : '🏆'}</div><h1>${win === true ? 'ניצחנו!' : win === false ? 'הם ניצחו הפעם' : `${names(w)} ניצחו!`}</h1>
+    <div class="sc">${win === null ? `<b dir="ltr">${fmt(g.scores[w])}</b> : <b dir="ltr">${fmt(g.scores[1 - w])}</b>` : sc}</div><div class="sub">${win === false ? 'משחק טוב! המשחק הבא שלכם' : 'סוף המשחק'}</div></div>`;
+  document.body.append(el);
+  const cv = el.querySelector('canvas'), x = cv.getContext('2d'), D = devicePixelRatio || 1, W = innerWidth, H = innerHeight; cv.width = W * D; cv.height = H * D; x.scale(D, D);
+  const C = win === false ? ['#8fa3c7', '#b7c3d9', '#6d7fa3', '#c9cfdb'] : ['#f2c14e', '#eb6834', '#2a78d6', '#1baf7a', '#e87ba4', '#ffffff', '#d3142f'];
+  const P = [], add = (n, f) => { for (let i = 0; i < n; i++) P.push(f()); };
+  if (win === false) add(90, () => ({ x: Math.random() * W, y: -20 - Math.random() * H * .6, vx: (Math.random() - .5) * .4, vy: .8 + Math.random() * 1.2, r: Math.random() * 6, vr: (Math.random() - .5) * .04, s: 16 + Math.random() * 14, k: '♠♥♦♣'[i4()], c: C[i4()] }));
+  else for (const side of [0, 1]) add(110, () => ({ x: side ? W + 10 : -10, y: H * .85, vx: (side ? -1 : 1) * (2 + Math.random() * 7), vy: -(9 + Math.random() * 9), r: Math.random() * 6, vr: (Math.random() - .5) * .3, w: 6 + Math.random() * 6, h: 3 + Math.random() * 5, c: C[Math.random() * C.length | 0], wob: Math.random() * 6 }));
+  function i4() { return Math.random() * 4 | 0; }
+  let raf = 0, t0 = performance.now(), more = win !== false ? 2 : 0;
+  const step = now => {
+    const age = now - t0; x.clearRect(0, 0, W, H);
+    if (more && age > 900 * (3 - more)) { more--; add(80, () => ({ x: Math.random() * W, y: -10, vx: (Math.random() - .5) * 2, vy: 1 + Math.random() * 2, r: Math.random() * 6, vr: (Math.random() - .5) * .3, w: 6 + Math.random() * 6, h: 3 + Math.random() * 5, c: C[Math.random() * C.length | 0], wob: Math.random() * 6 })); }
+    for (const p of P) {
+      if (p.k) { p.x += p.vx; p.y += p.vy; p.r += p.vr; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.globalAlpha = .85; x.fillStyle = p.c; x.font = `${p.s}px serif`; x.fillText(p.k, 0, 0); x.restore(); continue; }
+      p.vy += .25; p.vx *= .985; p.vy = Math.min(p.vy, 3.2); p.x += p.vx + Math.sin(age / 200 + p.wob) * .6; p.y += p.vy; p.r += p.vr;
+      x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.c; x.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(age / 150 + p.wob))); x.restore();
+    }
+    if (age < 7000 && opt.anim) raf = requestAnimationFrame(step); else x.clearRect(0, 0, W, H);
+  };
+  if (opt.anim) raf = requestAnimationFrame(step);
+  const bye = () => { el.classList.add('out'); setTimeout(() => { cancelAnimationFrame(raf); el.remove(); }, 2600); };
+  const tm = setTimeout(bye, 4500); el.onclick = () => { clearTimeout(tm); el.onclick = null; bye(); };
+}
+window.__party = celebrate; // for screenshots
 const order = (cs, type) => cs.sort((a, b) => (type === 'seq' ? RANK[a] - RANK[b] : isWild(b) - isWild(a))); // wilds first = underneath; the card in full view is the set's rank
 const seatEl = s => (s === st.seat ? $('.hand') : $(`[data-pl="${s}"]`));
 function fly(from, to, url, dur, url2, delay = 0, corner) {

@@ -143,3 +143,16 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 #stock{width:62px;padding:3px 2px}#pile{width:92px;padding:3px 2px}
 #peek{min-height:40px;padding:2px 3px;font-size:10px}#peek .ic{width:16px;height:16px}
 .mid .log{margin-inline-start:2px}
+/* end of the game */
+.party{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 45%,#0000 0,#000a 75%);animation:pfade .4s ease-out}
+.party canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.party .pbox{position:relative;text-align:center;padding:26px 30px;border-radius:22px;color:#fff;animation:ppop .7s cubic-bezier(.2,1.6,.4,1) both;zoom:var(--z,1);max-width:86vw}
+.party.won .pbox{background:linear-gradient(160deg,#f7d774,#e0a526 55%,#b97a10);color:#3b2600;box-shadow:0 0 0 4px #fff6,0 0 60px #f2c14eaa,0 12px 40px #0008}
+.party.lost .pbox{background:linear-gradient(160deg,#4a5a86,#2c3863);box-shadow:0 0 0 4px #fff3,0 12px 40px #0009}
+.party .big{font-size:72px;line-height:1;animation:pbounce 1.4s ease-in-out .7s infinite}.party.lost .big{animation:psway 2.4s ease-in-out .7s infinite}
+.party h1{margin:10px 0 6px;font-size:34px}.party .sc{font-size:22px;font-weight:700;direction:rtl}.party .sub{margin-top:8px;font-size:15px;opacity:.85}
+.party.out{transition:background 1s,opacity 1s 1.5s;background:#0000;opacity:0;pointer-events:none}.party.out .pbox{transition:transform .5s,opacity .5s;transform:scale(.6);opacity:0}
+@keyframes ppop{0%{transform:scale(.2) rotate(-8deg);opacity:0}100%{transform:none;opacity:1}}
+@keyframes pfade{from{opacity:0}}
+@keyframes pbounce{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-12px) rotate(-6deg)}60%{transform:translateY(0) rotate(6deg)}}
+@keyframes psway{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}

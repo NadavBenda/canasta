@@ -256,7 +256,14 @@ function handle(c, m) {
       E.note(g, { t: 'undo', seat }); sn.melded = false; if (room.tstart?.key === tk) room.tstart.acts = []; room._pre = null;
       break;
     }
-    case 'coach': if (seat >= 0) { room.seats[seat].noCoach = m.off ? true : undefined; save(); } return; // a coach that is off costs no work
+    case 'coach': if (seat >= 0) {
+      room.seats[seat].noCoach = m.off ? true : undefined; save();
+      if (m.off) { // switched off: stop the study that runs now for this player and drop the ones waiting
+        if (room._pre?.seat === seat) room._pre = null;
+        for (const q of cqueue.splice(0)) if (q.room === room && q.seat === seat) { cjobs.delete(q.id); q.done(null); } else cqueue.push(q);
+        if (running?.room === room && running.seat === seat) stopCoach(running.id);
+      }
+    } return; // a coach that is off costs no work
     case 'sit': {
       const i = m.seat | 0; if (i < 0 || i > 3 || room.seats[i].pid) return send(c, { t: 'err', m: 'המקום תפוס' });
       if (seat >= 0) { if (g) return; room.seats[seat] = {}; }

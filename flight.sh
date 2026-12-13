@@ -9,4 +9,4 @@ echo " You open: http://localhost:8473"
 echo " (no address above? turn on the hotspot and run again,"
 echo "  or Nitsan uses the gateway/router IP from his Wi-Fi details + :8473)"
 echo "=============================================="
-exec node server.js
+HOST=0.0.0.0 exec node server.js

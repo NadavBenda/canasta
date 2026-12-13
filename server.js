@@ -331,4 +331,4 @@ wss.on('connection', ws => {
 });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { try { write(); } catch {} process.exit(0); });
 setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 25000);
-server.listen(PORT, '127.0.0.1', () => { console.log('canasta on', PORT); for (const r of Object.values(rooms)) runBots(r); });
+server.listen(PORT, process.env.HOST || '127.0.0.1', () => { console.log('canasta on', PORT); for (const r of Object.values(rooms)) runBots(r); });

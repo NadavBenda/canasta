@@ -46,7 +46,7 @@ const OUT = process.argv[2], PORT = 8487, id = (r, s, d = 0) => d * 52 + s * 13 
     ok(!(await thrown(p)).length && !(await p.$('#pile.throw')), 'dropping elsewhere throws nothing');
 
     // take back a meld
-    p = await page('eeeee'); await p.click('#bDraw'); await p.waitForTimeout(900);
+    p = await page('eeeee'); await p.click('#stock'); await p.waitForTimeout(900);
     for (const c of [id(13, 0), id(13, 1), id(13, 2)]) await p.click(`[data-c="${c}"]`, { position: { x: 6, y: 8 } });
     await p.click('#bMeld'); await p.waitForTimeout(900);
     const melds1 = await p.evaluate(() => window.__st().game.melds[0].length); ok(melds1 === 2, 'laid down three kings');

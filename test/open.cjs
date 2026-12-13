@@ -61,7 +61,7 @@ const id = (r, s, d = 0) => (r === 0 ? 104 + s : d * 52 + s * 13 + r - 2);
   await tap(p, K); await p.click('#bMeld'); await p.waitForTimeout(80); ok((await p.textContent('.tot')).includes('30/50 (חסר 20)'), 'preparing before drawing shows what is missing: ' + await p.textContent('.tot')); await p.click('#pile'); await p.waitForTimeout(100);
   ok((await p.textContent('.tot')).trim().startsWith('45/50'), 'prepared group + pile = 45'); ok(!(await en(p, '#open')), 'not enough yet');
   await tap(p, [W]); await p.click('[data-st="1"]'); await p.waitForTimeout(100); ok(await en(p, '#open'), 'adding a wild to a prepared group: ' + (await p.textContent('.tot')));
-  await p.click('#unst'); await p.click('#bDraw'); await p.waitForTimeout(1500); s = await mine(p); ok(s.phase === 'play' && s.melds.length === 0, 'cancel and draw ' + JSON.stringify(s));
+  await p.click('#unst'); await p.click('#stock'); await p.waitForTimeout(1500); s = await mine(p); ok(s.phase === 'play' && s.melds.length === 0, 'cancel and draw ' + JSON.stringify(s));
 
   p = await page('ddddd'); ok(!(await en(p, '#pile.hot')), 'take disabled when 120 is unreachable'); await p.click('#pile'); await p.waitForTimeout(100); console.log('     reason:', await p.textContent('#toast'));
   p = await page('kkkkk'); await p.click('#pile'); await p.waitForTimeout(200);

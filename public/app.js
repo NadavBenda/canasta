@@ -342,13 +342,13 @@ const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform 
 const TUT = [
   ['🃏', 'ברוכים הבאים', 'משחק קנסטה לפי חוקי הבית של משפחת שטרן: בזוגות, כל אחד מהטלפון שלו, מול חברים או מול המחשב. חמש שניות של הסבר.'],
   ['📱', 'מסך מלא', () => (standalone() ? 'המשחק כבר פתוח כאפליקציה. מעולה.' : `הכי נוח לשחק כאפליקציה, על כל המסך. ${IOS ? 'באייפון: בספארי לוחצים על כפתור השיתוף (ריבוע עם חץ) ובוחרים "הוספה למסך הבית".' : installEv ? 'לוחצים "להתקין" למטה.' : 'בכרום: תפריט ⋮ ← "התקנת אפליקציה" או "הוספה למסך הבית".'} אחר כך פותחים מהאייקון שעל המסך.`)],
-  ['🂠', 'מתחילים תור', 'לוקחים קלף מהקופה, או מקישים על הערמה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
+  ['🂠', 'מתחילים תור', 'מקישים על הקופה כדי לשלוף קלף, או על הערמה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
   ['⬇️', 'להוריד', 'בוחרים קלפים ביד (לחיצה ארוכה בוחרת את כל הקלפים מאותו מספר) ולוחצים "להוריד". אפשר להכין סדרות גם כשזה לא התור שלך. טעית? "↩ ביטול הורדה" עד שזורקים.'],
   ['🗑️', 'לזרוק', 'בוחרים קלף אחד ומקישים על הערמה (היא מסומנת במסגרת אדומה), או גוררים את הקלף אליה. זה מסיים את התור.'],
   ['☰', 'עוד בתפריט', 'רמת המחשב, המאמן שמעיר על זריקות ("רק כשחשוב" כברירת מחדל), ההרגלים שלך לאורך המשחקים, וצלילים ורטט. החוקים המלאים נמצאים במסך הבית.'],
 ];
 // The tour: on the table it lights up what each step talks about and dims the rest; elsewhere it is a card in the middle.
-const TOUR_SEL = [[], [], ['#stock', '#pile', '#bDraw'], ['.hand', '.acts'], ['#pile', '.hand'], ['#menu']];
+const TOUR_SEL = [[], [], ['#stock', '#pile'], ['.hand', '.acts'], ['#pile', '.hand'], ['#menu']];
 let tourAt = -1;
 function showTutorial(i = 0, again = false) {
   tourAt = i; modal.innerHTML = '';
@@ -414,7 +414,7 @@ function renderGame() {
   ${coachNote && !isEnd && !(me >= 0 && g.turn === me) && (coachNote.shown = true) ? `<div class="coach" id="coachN"><b>${coachNote.verdict === 'best' ? '👍' : '💡'} המאמן</b> ${coachText(coachNote)}<span class="x">✕</span></div>` : ''}
   <div class="hand">${(() => { const r = rowsHtml.slice(); if (fixKey) while (r.length < rows) r.push('<div class="row"><div class="card ghost"></div></div>'); return r.join(''); })() || '<div class="row" style="height:74px"></div>'}</div>
   <div class="acts"><button class="sm" id="sort" aria-label="סידור"><b>${sortBy === 'rank' ? '7' : '♥'}</b><i>${sortBy === 'rank' ? 'מספר' : 'צורה'}</i></button><button class="sm ${sel.size ? 'lit' : ''}" id="mark" aria-label="סימון אישי">${IC.pin}<i>סימון</i></button>
-  ${drawP ? `<button id="bDraw">${IC.deck} קופה</button>${sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : ''}`
+  ${drawP ? (sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : '<span class="hint">מקישים על הקופה כדי לשלוף קלף</span>')
       : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<span class="hint">הקישו על הערמה כדי לזרוק ${small([...sel][0])}</span>` : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'זורקים: קלף אחד ואז הערמה. מורידים: בוחרים קלפים' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
   const sc = $('.scroll'); fitHand(sc, rows, per, W);
   if (tourAt >= 0) placeTour(); else if (!store.get('tut') && !navigator.webdriver && drawP && !modal.innerHTML) showTutorial(0); // first own turn on this device (not in automated tests)
@@ -447,7 +447,7 @@ function renderGame() {
   on('#mark', toggleMark); on('#menu', showMenu);
   on('#replay', () => confirm('להתחיל את הסיבוב הזה מחדש? הנקודות שלו לא ייספרו.') && send({ t: 'restart' }));
   const doDraw = () => { if (!drawP) return; if (staged.some(s => s.pile)) return toast('קודם מבטלים את לקיחת הערמה (✕)'); sel.clear(); act({ type: 'draw' }); };
-  on('#bDraw', doDraw); on('#stock', doDraw);
+  on('#stock', doDraw);
   on('#bTake', () => { if (noTake) { play('error'); return toast(noTake); } if (!pileSt) takePile(); }); /* looks off, but a tap says why */ on('#pile', () => { if (playP && sel.size === 1) return throwCard([...sel][0]); if (!drawP) return; if (pileSt) { if (!sel.size) { staged = staged.filter(s => !s.pile); return render(); } return addToPile(pileSt); } if (noTake) { play('error'); return toast(noTake); } takePile(); });
   on('#bMeld', meldSelected); on('#bUndo', () => send({ t: 'undo' }));
   on('#open', () => act({ type: pileSt ? 'take' : 'meld', ops: stagedOps() })); on('#unst', () => { staged = []; render(); });

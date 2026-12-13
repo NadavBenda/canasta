@@ -30,7 +30,7 @@ const OUT = process.argv[2], PORT = 8488, id = (r, s, d = 0) => d * 52 + s * 13 
   const box = async (p, s) => { const e = await p.$(s); const r = e && await e.boundingBox(); return r ? { y: Math.round(r.y), h: Math.round(r.height) } : null; };
   const tap = async (p, cs) => { for (const c of cs) await p.click(`[data-c="${c}"]`, { position: { x: 6, y: 8 } }); };
   try {
-    let p = await page('aaaaa'); await p.click('#bDraw'); await p.waitForTimeout(900);
+    let p = await page('aaaaa'); await p.click('#stock'); await p.waitForTimeout(900);
     const a0 = await box(p, '.acts'), h0 = await box(p, '.hand'), c0 = (await box(p, '.hand .card')).h;
     await tap(p, [id(13, 0)]); const a1 = await box(p, '.acts'); await tap(p, [id(13, 1)]); const a2 = await box(p, '.acts');
     ok(a0.h === a1.h && a1.h === a2.h, `buttons keep one height while choosing cards: ${a0.h}, ${a1.h}, ${a2.h}`);

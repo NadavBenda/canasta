@@ -18,7 +18,7 @@ const OUT = process.argv[2], LVL = process.argv[3] || 'normal', PORT = 8484, thi
     if (note) { const t = (await note.textContent()).replace(/\s+/g, ' ').trim(); if (t !== lastText) { lastText = t; seen.push(t); await p.screenshot({ path: `${OUT}/note${seen.length}.png` }); } }
     const g = s.g; if (g.phase === 'roundEnd' || g.phase === 'gameOver') break;
     if (s.busy || g.turn !== 0) { await p.waitForTimeout(150); continue; }
-    if (g.phase === 'draw') { await p.click('#bDraw'); await p.waitForTimeout(400); continue; }
+    if (g.phase === 'draw') { await p.click('#stock'); await p.waitForTimeout(400); continue; }
     // throw one card of a pair if there is one (a bad habit), else the highest card
     const id = await p.evaluate(async () => { const E = await import('/engine.js'), h = window.__st().game.hand, by = {};
       for (const c of h) if (!E.isWild(c) && !E.isThree(c)) (by[E.RANK[c]] ??= []).push(c);

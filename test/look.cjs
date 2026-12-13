@@ -32,8 +32,8 @@ const { chromium } = require('playwright');
       if (await enabled('#bTake')) {
         await p.click('#bTake'); await p.waitForTimeout(150); await shot('take');
         if (await enabled('#open')) await p.click('#open');
-        else if (await p.$('#unst')) { await p.click('#unst'); await p.click('#bDraw'); }
-      } else await p.click('#bDraw');
+        else if (await p.$('#unst')) { await p.click('#unst'); await p.click('#stock'); }
+      } else await p.click('#stock');
       await p.waitForTimeout(700); continue;
     }
     const plan = await p.evaluate(async () => {

@@ -429,8 +429,10 @@ export function thinkWhy(v, budget, level = 'hard', memory = 'human', style = 'n
 // bold, calibrated (same search as hard, 2,200 rounds each): a=0.5 p=1.5 vs hard +33 ± 32 per round; rounds of 2000+ 12.4% vs 10.5%,
 // 2500+ 6.4% vs 4.9%, 3000+ 2.7% vs 1.7%; negative rounds unchanged. (a=1 cost 55-83 per round.)
 export const BOLD = { bold: { a: 0.5, p: 1.5 } };
-// wild: indifferent to small gains, very hungry for big ones (p=2), and shrugs off losses like the exponential utility (λ=0.6)
-export const WILD = { bold: { a: 0.5, p: 2, lam: 0.6 } };
+// "hard and daring" (style wild): hungry for big rounds (a=1, p=2) and shrugs off losses (exponential below zero, λ=1.2).
+// Calibrated 2026-12-12: vs hard -14 ± 56 per round (826 rounds), 2000+ rounds 15.5% vs 12.5%; with all four daring:
+// 1022 ± 24 points per side vs 820 ± 19 (all hard), 2000+ 16.3% vs 8.1%, twice the rising canastas. (λ=0.6, a=0.5 played like bold.)
+export const WILD = { bold: { a: 1, p: 2, lam: 1.2 } };
 // the computer players' simulations: cut 24 moves after the studied move + the learned evaluation, as for the coach (null: to the end of the round)
 export const BOT = { h: 24, hold: [2, 5] };
 export const EASY = { ...DEFAULTS, openWilds: 1, pileCard: 0, keepPairs: 1, seqKeep: 0.3, minTake: 3 };

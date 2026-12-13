@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>קנסטה: ציר במקום רשימה</title>
+<style>
+body{margin:0;min-height:100dvh;background:#14532d;font-family:system-ui,Arial,sans-serif;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box}
+.box{background:#fff;color:#222;border-radius:14px;padding:16px 18px 20px;max-width:430px;width:100%;font-size:15px;position:relative}
+h2{margin:0 0 6px;text-align:center}.note{font-size:12px;opacity:.7;text-align:center;margin-bottom:6px}
+.lbl{font-weight:700;margin-top:16px}.about{font-size:12px;opacity:.75;min-height:2.6em;margin-top:2px}
+/* the slider: a line with a dot per choice; tap a dot or drag along the line */
+.axis{position:relative;height:68px;margin:4px 14px 0;touch-action:none;cursor:pointer;user-select:none}
+.axis .line{position:absolute;top:14px;right:0;left:0;height:4px;border-radius:2px;background:#d9d9d4}
+.axis .fill{position:absolute;top:14px;right:0;height:4px;border-radius:2px;background:#2e7d4f;transition:width .15s}
+.axis .dot{position:absolute;top:16px;width:14px;height:14px;margin:-7px -7px 0 0;border-radius:50%;background:#fff;border:2.5px solid #b9b9b2;box-sizing:border-box;transition:all .15s}
+.axis .dot.done{border-color:#2e7d4f;background:#2e7d4f}
+.axis .dot.on{width:26px;height:26px;margin:-13px -13px 0 0;background:#2e7d4f;border:4px solid #fff;box-shadow:0 0 0 2.5px #2e7d4f,0 2px 6px #0004}
+.axis .t{position:absolute;top:34px;transform:translateX(50%);font-size:12px;white-space:nowrap;color:#666;text-align:center;line-height:1.15}
+.axis .t.on{color:#14532d;font-weight:800}
+.axis .t.edge-r{transform:none;right:-14px!important}.axis .t.edge-l{transform:none;left:-14px;right:auto!important}
+/* an on/off switch for yes/no settings */
+.sw{display:flex;align-items:center;justify-content:space-between;margin-top:16px;font-weight:700}
+.sw button{width:54px;height:30px;border-radius:15px;border:none;background:#ccc;position:relative;padding:0;transition:background .15s}
+.sw button::after{content:"";position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0005;transition:right .15s}
+.sw button.on{background:#2e7d4f}.sw button.on::after{right:27px}
+</style></head><body>
+<div class="box">
+  <h2>תפריט: ציר במקום רשימה</h2>
+  <div class="note">הדגמה בלבד. אפשר להקיש על נקודה או לגרור לאורך הקו.</div>
+  <div class="lbl">רמת המחשב</div><div class="axis" id="lvl"></div><div class="about" id="lvlA"></div>
+  <div class="lbl">המאמן</div><div class="axis" id="cch"></div><div class="about" id="cchA"></div>
+  <div class="sw">הצצה בערמה ובהיסטוריה<button id="hlp" class="on" aria-pressed="true"></button></div>
+</div>
+<script>
+const LEVELS = [['קל', 'משחק חלש בכוונה. זיכרון אנושי.'], ['בינוני', 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.'], ['קשה ונועז', 'רודף אחרי סיבובים ענקיים וקנסטות עולות, ומוותר על יציאות מהירות. חזק כמעט כמו קשה. זוכר כל קלף.'], ['קשה', 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.'], ['קשה מדי', 'מריץ הדמיות וזוכר כל קלף שנראה.']];
+const COACH = [['כבוי', 'בלי הערות במהלך המשחק. הסיכום בסוף הסיבוב עדיין זמין.'], ['רק כשחשוב', 'רק טעויות והצלחות גדולות (בערך 150 נקודות לסיבוב ומעלה).'], ['רגיל', 'הבדלים ברורים (בערך 80 נקודות לסיבוב ומעלה).'], ['מפורט', 'מעיר הרבה: גם על הבדלים קטנים יותר (בערך 40 נקודות לסיבוב ומעלה).']];
+function axis(el, about, items, at) {
+  const n = items.length, pos = i => (100 * i) / (n - 1);
+  const draw = () => {
+    el.innerHTML = `<div class="line"></div><div class="fill" style="width:${pos(at)}%"></div>` + items.map(([t], i) =>
+      `<div class="dot ${i === at ? 'on' : i < at ? 'done' : ''}" style="right:${pos(i)}%"></div><div class="t ${i === at ? 'on' : ''} ${i === 0 ? 'edge-r' : i === n - 1 ? 'edge-l' : ''}" style="right:${pos(i)}%">${t.replace(' ', '<br>')}</div>`).join('');
+    about.textContent = items[at][1];
+  };
+  const pick = x => { const r = el.getBoundingClientRect(), f = Math.min(1, Math.max(0, (r.right - x) / r.width)), i = Math.round(f * (n - 1)); if (i !== at) { at = i; navigator.vibrate?.(8); draw(); } };
+  el.onpointerdown = e => { el.setPointerCapture(e.pointerId); pick(e.clientX); el.onpointermove = m => pick(m.clientX); };
+  el.onpointerup = el.onpointercancel = () => (el.onpointermove = null);
+  draw();
+}
+axis(document.getElementById('lvl'), document.getElementById('lvlA'), LEVELS, 3);
+axis(document.getElementById('cch'), document.getElementById('cchA'), COACH, 1);
+const h = document.getElementById('hlp'); h.onclick = () => { h.classList.toggle('on'); h.setAttribute('aria-pressed', h.classList.contains('on')); };
+</script>
+</body></html>

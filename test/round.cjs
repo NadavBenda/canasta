@@ -39,7 +39,7 @@ const OUT = process.argv[2], PORT = 8486, id = (r, s, d = 0) => d * 52 + s * 13 
     await p1.waitForSelector('#nx'); await p2.waitForSelector('#nx'); await p1.waitForTimeout(500);
     const story = await p1.textContent('.story').catch(() => '');
     console.log('     story:', story.replace(/\s+/g, ' ').trim());
-    ok(/לאן הלכו הנקודות/.test(story) && /לקיחות ערמה/.test(story), 'end of round: where the points went');
+    ok(/לאן הלכו הנקודות/.test(story) && /לקיחות ערימה/.test(story), 'end of round: where the points went');
     await p1.screenshot({ path: OUT + '/round-end.png' });
     await p1.click('#nx'); await p1.waitForTimeout(700);
     const l1 = await p1.textContent('#nx'), d1 = await p1.$eval('#nx', e => e.disabled), l2 = await p2.textContent('#nx');
@@ -52,7 +52,7 @@ const OUT = process.argv[2], PORT = 8486, id = (r, s, d = 0) => d * 52 + s * 13 
     const p3 = await page('tester', '/g/bbbbb'); await p3.waitForSelector('.hand .card'); await p3.waitForTimeout(600);
     const warn = await p3.$$eval('.pl.warn', es => es.map(e => e.textContent));
     ok(warn.length === 1 && /זיגי/.test(warn[0]) && !(await p3.$('.warn:not(.pl)')), 'the name of the one who can go out gets a red frame: ' + warn);
-    ok(!/ערמה:/.test(await p3.textContent('.status')), 'no pile reason in the status line');
+    ok(!/ערימה:/.test(await p3.textContent('.status')), 'no pile reason in the status line');
     ok(!!(await p3.$('#pile b.big')), 'a big pile count stands out');
     const box = await (await p3.$(`[data-c="${id(9, 0)}"]`)).boundingBox();
     await p3.mouse.move(box.x + 6, box.y + 10); await p3.mouse.down(); await p3.waitForTimeout(700); await p3.mouse.up(); await p3.waitForTimeout(500);

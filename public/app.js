@@ -90,7 +90,7 @@ async function show(m) {
       upd({ stock: Math.max(0, g.stock - 1), counts: cnt(e.seat, 1), ...(mine ? { hand: b.hand.filter(c => g.hand.includes(c) || b.justDrawn.includes(c)), justDrawn: b.justDrawn } : {}) }); render(); await sleep(mine ? 0 : 450);
     } else if (e.t === 'red3') {
       await showRed3(e, b); upd({ red3: st.game.red3 }); render();
-    } else if (e.t === 'reshuffle') { play('shuffle'); toast('הערימה עורבבה לחבילה חדשה'); upd({ stock: g.pileCount, pileCount: 0, pileTop: -1, pileWild: 0 }); render(); await sleep(500);
+    } else if (e.t === 'reshuffle') { play('shuffle'); toast('הקופה עורבבה לחפיסה חדשה'); upd({ stock: g.pileCount, pileCount: 0, pileTop: -1, pileWild: 0 }); render(); await sleep(500);
     } else if (e.t === 'discard') {
       play('discard'); buzz(mine ? 25 : 0);
       const from = mine ? $(`[data-c="${e.card}"]`) || $('.hand') : seatEl(e.seat);
@@ -224,6 +224,16 @@ function sorted(h) {
   return h.slice().sort((a, b) => k(a) - k(b) || a - b);
 }
 const N = s => st.seats[s]?.name ?? '';
+// The history as players see it: no draws, and a meld that was taken back into the hand disappears along with its undo.
+function visLog(log) {
+  const out = [];
+  for (const e of log) {
+    if (e.t === 'draw') continue;
+    if (e.t === 'undo') { while (out.length && out.at(-1).seat === e.seat && (out.at(-1).t === 'meld' || out.at(-1).t === 'canasta')) out.pop(); continue; }
+    out.push(e);
+  }
+  return out;
+}
 function logHtml(e) {
   const t = st.seat < 0 ? 0 : st.seat & 1, c = e.seat == null || e.seat < 0 ? '' : (e.seat & 1) === t ? 'us-c' : 'them-c', n = `<b class="nm ${c}">${esc(N(e.seat))}</b> `;
   switch (e.t) {
@@ -231,7 +241,7 @@ function logHtml(e) {
     case 'meld': return n + IC.down + ' ' + e.cards.slice(0, 5).map(small).join('') + (e.cards.length > 5 ? '…' : '');
     case 'discard': return n + IC.trash + ' ' + small(e.card);
     case 'undo': return n + '↩ החזיר/ה את ההורדה ליד';
-    case 'red3': return n + red3(1); case 'reshuffle': return 'הערימה עורבבה';
+    case 'red3': return n + red3(1); case 'reshuffle': return 'הקופה עורבבה';
     case 'canasta': return n + { seq: 'קנסטה עולה!', clean: 'קנסטה אדומה!', dirty: 'קנסטה שחורה!' }[e.kind];
     case 'start': return n + 'בתור הפותח'; case 'end': return e.seat >= 0 ? n + 'יציאה!' : 'הסיבוב נגמר'; default: return '';
   }
@@ -321,12 +331,12 @@ function runFor(top) { // six or more from hand that complete a rising canasta
 }
 function whyNoTake() { // null when taking the pile is possible
   const g = st.game, top = g.pileTop;
-  if (!g.pileCount) return 'הערימה ריקה';
-  if (E.isThree(top)) return '3 שחור חוסם את הערימה';
-  if (isWild(top)) return 'ג׳וקר בראש הערימה חוסם אותה';
+  if (!g.pileCount) return 'הקופה ריקה';
+  if (E.isThree(top)) return '3 שחור חוסם את הקופה';
+  if (isWild(top)) return 'ג׳וקר בראש הקופה חוסם אותה';
   const run = runFor(top); if (run && !trial('take', [{ cards: run }])) return null;
   const need = 2 + g.pileWild, m = g.hand.filter(c => RANK[c] === RANK[top]);
-  if (m.length < need) return `צריך ${need} קלפים תואמים מהיד` + (g.pileWild ? ` (${g.pileWild} ג׳וקרים בערימה)` : '');
+  if (m.length < need) return `צריך ${need} קלפים תואמים מהיד` + (g.pileWild ? ` (${g.pileWild} ג׳וקרים בקופה)` : '');
   const base = trial('take', [{ cards: m.slice(0, need) }], true); if (base) return base; // everything but the opening minimum
   if (!g.melds[st.seat & 1].length) { // the most a first meld with this pile can be worth (exact), against the minimum
     const min = E.RULES.minMeld(g.scores[st.seat & 1]), best = E.maxOpen(g.hand, top, need), v = best ? best.value : 0;
@@ -345,9 +355,9 @@ const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform 
 const TUT = [
   ['🃏', 'ברוכים הבאים', 'משחק קנסטה לפי חוקי הבית של משפחת שטרן: בזוגות, כל אחד מהטלפון שלו, מול חברים או מול המחשב. חמש שניות של הסבר.'],
   ['📱', 'מסך מלא', () => (standalone() ? 'המשחק כבר פתוח כאפליקציה. מעולה.' : `הכי נוח לשחק כאפליקציה, על כל המסך. ${IOS ? 'באייפון: בספארי לוחצים על כפתור השיתוף (ריבוע עם חץ) ובוחרים "הוספה למסך הבית".' : installEv ? 'לוחצים "להתקין" למטה.' : 'בכרום: תפריט ⋮ ← "התקנת אפליקציה" או "הוספה למסך הבית".'} אחר כך פותחים מהאייקון שעל המסך.`)],
-  ['🂠', 'מתחילים תור', 'מקישים על החבילה כדי לשלוף קלף, או על הערימה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
+  ['🂠', 'מתחילים תור', 'מקישים על החפיסה כדי לשלוף קלף, או על הקופה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
   ['⬇️', 'להוריד', 'בוחרים קלפים ביד (לחיצה ארוכה בוחרת את כל הקלפים מאותו מספר) ולוחצים "להוריד". אפשר להכין סדרות גם כשזה לא התור שלך. טעית? "↩ ביטול הורדה" עד שזורקים.'],
-  ['🗑️', 'לזרוק', 'בוחרים קלף אחד ומקישים על הערימה (היא מסומנת במסגרת אדומה), או גוררים את הקלף אליה. זה מסיים את התור.'],
+  ['🗑️', 'לזרוק', 'בוחרים קלף אחד ומקישים על הקופה (היא מסומנת במסגרת אדומה), או גוררים את הקלף אליה. זה מסיים את התור.'],
   ['☰', 'עוד בתפריט', 'רמת המחשב, המאמן שמעיר על זריקות ("רק כשחשוב" כברירת מחדל), ההרגלים שלך לאורך המשחקים, וצלילים ורטט. החוקים המלאים נמצאים במסך הבית.'],
 ];
 // The tour: on the table it lights up what each step talks about and dims the rest; elsewhere it is a card in the middle.
@@ -399,26 +409,26 @@ function renderGame() {
   const selA = [...sel], targets = me >= 0 && !isEnd && opened ? g.melds[team].filter(m => selA.length && fits(m, selA)).map(m => m.id) : [];
   const offTurn = !isEnd && !st.seats[g.turn]?.bot && !st.seats[g.turn]?.auto && !st.seats[g.turn]?.online && g.turn !== me;
   const pickN = pileSt ? pileSt.cards.filter(c => !isWild(c)).length : 0, needN = 2 + g.pileWild;
-  const status = me < 0 ? 'צפייה בלבד' : drawP ? (pileSt ? (pickN < needN ? `בוחרים ${rk(RANK[g.pileTop])} מהיד (עוד ${needN - pickN}) ומקישים על הערימה` : opened ? 'אפשר להוסיף עוד, ואז "לקחת ולרדת"' : 'מוסיפים סדרות מהיד עד למינימום ואז לוקחים') : 'התור שלך: לקיחה מהחבילה או מהערימה')
+  const status = me < 0 ? 'צפייה בלבד' : drawP ? (pileSt ? (pickN < needN ? `בוחרים ${rk(RANK[g.pileTop])} מהיד (עוד ${needN - pickN}) ומקישים על הקופה` : opened ? 'אפשר להוסיף עוד, ואז "לקחת ולרדת"' : 'מוסיפים סדרות מהיד עד למינימום ואז לוקחים') : 'התור שלך: לקיחה מהחפיסה או מהקופה')
     : offTurn ? `התור של ${esc(N(g.turn))} 💤 <button id="autoT" class="mini">לתת למחשב לשחק</button>` : playP ? (opened ? 'התור שלך: הורדה (רשות) ואז זריקה' : `התור שלך · להורדה ראשונה ${min}`) : st.seats[g.turn]?.bot || st.seats[g.turn]?.auto ? `🤖 ${esc(N(g.turn))} חושב<span class="dots"></span>` : `התור של ${esc(N(g.turn))}`;
   const zone = (t, title, cls, empty) => `<div class="zone" data-zone="${t}"><h4><span class="r3">${red3(g.red3[t].length)}</span><span class="${cls}">${title}</span>${g.melds[t].length ? `<span class="pts">${fmt(tablePts(g.melds[t], g.red3[t].length))} על השולחן</span>` : `<span class="empty">${empty}</span>`}</h4>${g.melds[t].length ? `<div class="melds">${g.melds[t].map(m => meldHtml(m, t, t === team && targets.includes(m.id) ? 'target' : '', t === team ? `data-m="${m.id}"` : `data-info="${m.id}"`)).join('')}</div>` : ''}</div>`;
   app.innerHTML = `<div class="bar"><button id="menu">☰</button>${canFs() ? `<button id="fs" aria-label="מסך מלא">${IC.full}</button>` : ''}<div class="sc"><span class="us-c">אנחנו <b dir="ltr">${fmt(g.scores[team])}</b></span><span class="them-c">הם <b dir="ltr">${fmt(g.scores[them])}</b></span></div><span>סיבוב ${g.round}</span></div>
   ${online ? '' : '<div class="off-banner">אין חיבור, מנסה שוב…</div>'}
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>${me >= 0 ? 'מה נשאר לאחרים ביד' : 'הקלפים שנשארו ביד'}</b>${[0, 1, 2, 3].filter(i => i !== me).map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
-  <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>חבילה ${g.stock}</span></div>
-  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `ערימה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
-  ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בערימה">${IC.eye}<span>הצצה</span></button>` : ''}
-  <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${g.log.filter(e => e.t !== 'draw').slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
+  <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>חפיסה ${g.stock}</span></div>
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
+  ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בקופה">${IC.eye}<span>הצצה</span></button>` : ''}
+  <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${visLog(g.log).slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
-  ${staged.length ? `<div class="staged">${staged.map((s, i) => `<div class="sg ${s.pile ? 'pl-g' : ''}" data-st="${i}">${groupCards(s).map((c, k) => `<span data-sc="${c}" ${s.pile && !k ? 'class="fromp" title="הקלף העליון בערימה"' : ''}>${small(c)}</span>`).join('')}${s.pile && !E.classify(groupCards(s)) ? '?' : ''}</div>`).join('')}<b class="tot">${opened ? total + ' נק׳' : full ? 'עולה ✓' : `${total}/${min}${total < min ? ` (חסר ${min - total})` : ' ✓'}`}</b>${pileSt || playP ? `<button id="open" ${ready ? '' : 'disabled'}>${pileSt ? 'לקחת ולרדת' : opened ? 'להוריד הכול' : 'לרדת'}</button>` : ''}<button id="unst" class="ghost">✕</button></div>` : ''}
+  ${staged.length ? `<div class="staged">${staged.map((s, i) => `<div class="sg ${s.pile ? 'pl-g' : ''}" data-st="${i}">${groupCards(s).map((c, k) => `<span data-sc="${c}" ${s.pile && !k ? 'class="fromp" title="הקלף העליון בקופה"' : ''}>${small(c)}</span>`).join('')}${s.pile && !E.classify(groupCards(s)) ? '?' : ''}</div>`).join('')}<b class="tot">${opened ? total + ' נק׳' : full ? 'עולה ✓' : `${total}/${min}${total < min ? ` (חסר ${min - total})` : ' ✓'}`}</b>${pileSt || playP ? `<button id="open" ${ready ? '' : 'disabled'}>${pileSt ? 'לקחת ולרדת' : opened ? 'להוריד הכול' : 'לרדת'}</button>` : ''}<button id="unst" class="ghost">✕</button></div>` : ''}
   ${me >= 0 && g.turns >= E.RULES.longTurns && !isEnd ? '<button id="replay" class="ghost">סיבוב ארוך? להתחיל אותו מחדש בלי ניקוד</button>' : ''}
   ${isEnd && review ? `<div class="revbar"><button id="back" class="sec">לסיכום הניקוד</button>${me >= 0 ? `<button id="nx2" ${iAmReady() ? 'disabled' : ''}>${nxLabel()}</button>` : ''}</div>` : `<div class="status ${myTurn ? 'me' : ''}">${status}</div>`}
   ${coachNote && !isEnd && !(me >= 0 && g.turn === me) && (coachNote.shown = true) ? `<div class="coach" id="coachN"><b>${coachNote.verdict === 'best' ? '👍' : '💡'} המאמן</b> ${coachText(coachNote)}<span class="x">✕</span></div>` : ''}
   <div class="hand">${(() => { const r = rowsHtml.slice(); if (fixKey) while (r.length < rows) r.push('<div class="row"><div class="card ghost"></div></div>'); return r.join(''); })() || '<div class="row" style="height:74px"></div>'}</div>
   <div class="acts"><button class="sm" id="sort" aria-label="סידור"><b>${sortBy === 'rank' ? '7' : '♥'}</b><i>${sortBy === 'rank' ? 'מספר' : 'צורה'}</i></button><button class="sm ${sel.size ? 'lit' : ''}" id="mark" aria-label="סימון אישי">${IC.pin}<i>סימון</i></button>
-  ${drawP ? (sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : '<span class="hint">מקישים על החבילה כדי לשלוף קלף</span>')
-      : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<span class="hint">הקישו על הערימה כדי לזרוק ${small([...sel][0])}</span>` : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'זורקים: קלף אחד ואז הערימה. מורידים: בוחרים קלפים' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
+  ${drawP ? (sel.size ? `<button class="sec" id="bMeld">${IC.prep} להכין</button>` : '<span class="hint">מקישים על החפיסה כדי לשלוף קלף</span>')
+      : me < 0 || isEnd ? '' : `${sel.size ? `<button class="sec" id="bMeld">${opened && playP ? IC.down + ' להוריד' : IC.prep + ' להכין'}${sel.size > 1 ? ` (${sel.size})` : ''}</button>` : ''}${playP && sel.size === 1 ? `<span class="hint">הקישו על הקופה כדי לזרוק ${small([...sel][0])}</span>` : ''}${playP && meldedNow(g, me) ? `<button class="ghost" id="bUndo">↩ ביטול הורדה</button>` : ''}${!sel.size ? `<span class="hint">${playP ? 'זורקים: קלף אחד ואז הקופה. מורידים: בוחרים קלפים' : 'אפשר לבחור קלפים ולהכין סדרות גם עכשיו'}</span>` : ''}`}</div>`;
   const sc = $('.scroll'); fitHand(sc, rows, per, W);
   if (tourAt >= 0) placeTour(); else if (!store.get('tut') && !navigator.webdriver && drawP && !modal.innerHTML) showTutorial(0); // first own turn on this device (not in automated tests)
   // Cascade spacing: as roomy as the screen allows. Closed canastas follow, so they stay as tall as six cards.
@@ -449,7 +459,7 @@ function renderGame() {
   on('#peek', () => showPile()); on('#logx', showLog); on('#fs', fullscreen); on('#back', () => { review = false; seenEnd = null; render(); }); on('#nx2', () => send({ t: g.phase === 'gameOver' ? 'newGame' : 'next' }));
   on('#mark', toggleMark); on('#menu', showMenu);
   on('#replay', () => confirm('להתחיל את הסיבוב הזה מחדש? הנקודות שלו לא ייספרו.') && send({ t: 'restart' }));
-  const doDraw = () => { if (!drawP) return; if (staged.some(s => s.pile)) return toast('קודם מבטלים את לקיחת הערימה (✕)'); sel.clear(); act({ type: 'draw' }); };
+  const doDraw = () => { if (!drawP) return; if (staged.some(s => s.pile)) return toast('קודם מבטלים את לקיחת הקופה (✕)'); sel.clear(); act({ type: 'draw' }); };
   on('#stock', doDraw);
   on('#bTake', () => { if (noTake) { play('error'); return toast(noTake); } if (!pileSt) takePile(); }); /* looks off, but a tap says why */ on('#pile', () => { if (playP && sel.size === 1) return throwCard([...sel][0]); if (!drawP) return; if (pileSt) { if (!sel.size) { staged = staged.filter(s => !s.pile); return render(); } return addToPile(pileSt); } if (noTake) { play('error'); return toast(noTake); } takePile(); });
   on('#bMeld', meldSelected); on('#bUndo', () => send({ t: 'undo' }));
@@ -464,7 +474,7 @@ const spoils = (m, cards) => m && m.type === 'set' && m.cards.length >= 7 && !m.
 // Cards chosen to go with the top card of the pile: the same rank, or wilds.
 function addToPile(s) {
   const top = st.game.pileTop, bad = [...sel].find(c => !isWild(c) && RANK[c] !== RANK[top]);
-  if (bad !== undefined) { play('error'); return toast(`לערימה מוסיפים רק ${rk(RANK[top])} או ג׳וקרים`); }
+  if (bad !== undefined) { play('error'); return toast(`לקופה מוסיפים רק ${rk(RANK[top])} או ג׳וקרים`); }
   s.cards.push(...sel); sel.clear(); play('meld'); render();
 }
 // ---- throwing: a tap on the pile with one card chosen, or the button ----
@@ -520,9 +530,9 @@ function fitHand(sc, rows, per, W) {
 let logWanted = false;
 // What a side has earned on the table so far: cards, canasta bonuses and red threes.
 const tablePts = (ms, r3) => ms.reduce((s, m) => s + E.sumVal(m.cards) + E.meldBonus(m), 0) + (r3 === 4 ? E.RULES.red3All : r3 * E.RULES.red3);
-function showLog() { logWanted = true; send({ t: 'log' }); drawLog(st.game.log.filter(e => e.t !== 'draw'), true); }
+function showLog() { logWanted = true; send({ t: 'log' }); drawLog(st.game.log, true); }
 function drawLog(list, loading) { // the whole round, newest first
-  const items = list.filter(e => e.t !== 'start').slice().reverse();
+  const items = visLog(list).filter(e => e.t !== 'start').slice().reverse();
   modal.innerHTML = `<div class="box"><h2>מה קרה בסיבוב</h2><div class="log full">${items.map(e => `<div>${logHtml(e)}</div>`).join('') || 'עוד לא קרה כלום'}${loading ? '<div style="opacity:.6">טוען את כל הסיבוב…</div>' : ''}</div><div class="btns"><button id="x">סגירה</button></div></div>`;
   close('#x');
 }
@@ -561,7 +571,7 @@ function takePile() {
     if (m.length > need || run) { // a wild alone is no choice to make: the naturals are picked, a wild can be added with a tap
       const pick = [...sel].filter(c => isWild(c) || RANK[c] === RANK[top]);
       staged = [{ pile: true, cards: pick }, ...staged.filter(s => !s.pile)]; pick.forEach(c => sel.delete(c));
-      toast(`בוחרים מהיד ${rk(RANK[top])} (לפחות ${need}) ומקישים על הערימה`); return render();
+      toast(`בוחרים מהיד ${rk(RANK[top])} (לפחות ${need}) ומקישים על הקופה`); return render();
     }
     cards = m; // exactly the cards needed: nothing to choose
   }
@@ -582,7 +592,7 @@ function showPile() { // everything in the pile was thrown face up
   if (pileSort === 'rank') c.sort((a, b) => (isWild(a) ? 100 - RANK[a] : RANK[a]) - (isWild(b) ? 100 - RANK[b] : RANK[b]) || so[SUIT[a]] - so[SUIT[b]]);
   if (pileSort === 'suit') c.sort((a, b) => (isWild(a) ? 1000 : so[SUIT[a]] * 20) + RANK[a] - (isWild(b) ? 1000 : so[SUIT[b]] * 20) - RANK[b]);
   const tab = (k, l) => `<button data-ps="${k}" class="${pileSort === k ? '' : 'ghost'}">${l}</button>`;
-  modal.innerHTML = `<div class="box"><h2>הערימה: ${c.length} קלפים</h2><div class="btns" style="margin:0 0 8px">${tab('time', 'לפי הזריקה')}${tab('suit', 'לפי צורה')}${tab('rank', 'לפי מספר')}</div><div class="pk" style="direction:ltr;text-align:center">${c.map(x => (x === g.pileTop ? `<span class="last">${mc(x)}<i>עליון</i></span>` : mc(x))).join('')}</div>${pileSort === 'time' ? '<div style="font-size:12px;text-align:center">האחרון שנזרק בסוף</div>' : ''}<div class="btns"><button id="x">סגירה</button></div></div>`;
+  modal.innerHTML = `<div class="box"><h2>הקופה: ${c.length} קלפים</h2><div class="btns" style="margin:0 0 8px">${tab('time', 'לפי הזריקה')}${tab('suit', 'לפי צורה')}${tab('rank', 'לפי מספר')}</div><div class="pk" style="direction:ltr;text-align:center">${c.map(x => (x === g.pileTop ? `<span class="last">${mc(x)}<i>עליון</i></span>` : mc(x))).join('')}</div>${pileSort === 'time' ? '<div style="font-size:12px;text-align:center">האחרון שנזרק בסוף</div>' : ''}<div class="btns"><button id="x">סגירה</button></div></div>`;
   modal.querySelectorAll('[data-ps]').forEach(b => (b.onclick = () => { pileSort = b.dataset.ps; showPile(); })); close('#x');
 }
 const canFs = () => !!document.documentElement.requestFullscreen && !matchMedia('(display-mode: fullscreen)').matches || !!document.fullscreenElement;
@@ -600,8 +610,8 @@ function nxLabel() {
 function storyHtml(t) {
   const S = st.story; if (!S || st.seat < 0) return '';
   const T = S.teams, mine = [0, 1, 2, 3].filter(i => (i & 1) === t), L = [];
-  const fed = T[t].fed; if (fed.length) L.push(`🍽️ ערימות גדולות שהלכו להם מיד אחרי זריקה שלנו: ${fed.map(f => `${f.n} קלפים (אחרי ${esc(N(f.seat))})`).join(', ')}`);
-  L.push(`📥 לקיחות ערימה: אנחנו ${T[t].takes}${T[t].cards ? ` (${T[t].cards} קלפים)` : ''}, הם ${T[1 - t].takes}${T[1 - t].cards ? ` (${T[1 - t].cards} קלפים)` : ''}`);
+  const fed = T[t].fed; if (fed.length) L.push(`🍽️ קופות גדולות שהלכו להם מיד אחרי זריקה שלנו: ${fed.map(f => `${f.n} קלפים (אחרי ${esc(N(f.seat))})`).join(', ')}`);
+  L.push(`📥 לקיחות קופה: אנחנו ${T[t].takes}${T[t].cards ? ` (${T[t].cards} קלפים)` : ''}, הם ${T[1 - t].takes}${T[1 - t].cards ? ` (${T[1 - t].cards} קלפים)` : ''}`);
   const caught = !(st.game.result.out >= 0 && (st.game.result.out & 1) === t); // when we went out, what the partner held was no mistake
   const w = mine.filter(i => S.seats[i].wilds); if (caught && w.length) L.push(`🃏 ג׳וקרים ו-2 שנשארו ביד: ${w.map(i => `${esc(N(i))} ${S.seats[i].wilds} (‎-${S.seats[i].wildPts})`).join(', ')}`);
   const f = mine.filter(i => S.seats[i].fit); if (caught && f.length) L.push(`➕ קלפים שהתאימו לסדרה שלנו ונשארו ביד: ${f.map(i => `${esc(N(i))} ${S.seats[i].fit} (‎-${S.seats[i].fitPts})`).join(', ')}`);
@@ -632,11 +642,11 @@ function endModal() {
 function showHabits(m) {
   const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '—'), per = (a, n) => (n ? (a / n).toFixed(2) : '—'), per10 = (a, n) => (n ? ((10 * a) / n).toFixed(1) : '—');
   const R = [
-    ['ערימות גדולות (8+) שהבא אחריך לקח מיד אחרי זריקה שלך, ל-10 סיבובים', x => per10(x.fed, x.n) + (x.fedCards ? ` (${x.fedCards} קלפים)` : ''), 'פחות מ-1'],
-    ['3 שחורים שנזרקו לערימה של 6 קלפים ומעלה', x => `${pct(x.b3big, x.b3)} (${x.b3big}/${x.b3})`, '30% ומעלה'],
+    ['קופות גדולות (8+) שהבא אחריך לקח מיד אחרי זריקה שלך, ל-10 סיבובים', x => per10(x.fed, x.n) + (x.fedCards ? ` (${x.fedCards} קלפים)` : ''), 'פחות מ-1'],
+    ['3 שחורים שנזרקו לקופה של 6 קלפים ומעלה', x => `${pct(x.b3big, x.b3)} (${x.b3big}/${x.b3})`, '30% ומעלה'],
     ['נתפסת עם ג׳וקר או 2 ביד כשהם יצאו', x => `${pct(x.caught, x.oppOut)} (${x.caught}/${x.oppOut})`, 'פחות מ-30%'],
     ['נקודות ביד כשהם יצאו, בממוצע', x => (x.oppOut ? Math.round(x.handPts / x.oppOut) : '—'), 'פחות מ-60'],
-    ['לקיחות ערימה לסיבוב', x => per(x.takes, x.n), '0.5 ומעלה'],
+    ['לקיחות קופה לסיבוב', x => per(x.takes, x.n), '0.5 ומעלה'],
   ];
   modal.innerHTML = `<div class="box"><h2>ההרגלים שלי</h2>${m.all.n ? `<table class="hab"><tr><th></th><th>הכול (${m.all.n})</th><th>אחרונים (${m.recent.n})</th><th>יעד</th></tr>${R.map(([t, f, goal]) => `<tr><td>${t}</td><td>${f(m.all)}</td><td>${f(m.recent)}</td><td>${goal}</td></tr>`).join('')}</table><div style="font-size:12px;opacity:.8;margin-top:6px">מכל הסיבובים השמורים שבהם שיחקת. "אחרונים" הם 15 הסיבובים האחרונים, כדי לראות אם ההרגל משתפר.</div>` : '<div>עוד אין סיבובים שמורים שלך.</div>'}<div class="btns"><button id="x">סגירה</button></div></div>`;
   close('#x');
@@ -657,9 +667,9 @@ function showMenu() {
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };
 }
 const LEVEL_LIST = [['easy', 'קל'], ['medium', 'בינוני'], ['daring', 'קשה ונועז'], ['hard', 'קשה'], ['expert', 'קשה מדי']];
-const levelHtml = () => `<label class="mrow"><span>רמת המחשב</span><select id="lvl" ${st.seat < 0 ? 'disabled' : ''}>${LEVEL_LIST.map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="about">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', daring: 'רודף אחרי סיבובים ענקיים וקנסטות עולות, ומוותר על יציאות מהירות. חזק כמעט כמו קשה. זוכר כל קלף.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label class="mrow"><span>הצצה בערימה ובהיסטוריה</span><select id="hlp" ${st.seat < 0 ? 'disabled' : ''}><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
+const levelHtml = () => `<label class="mrow"><span>רמת המחשב</span><select id="lvl" ${st.seat < 0 ? 'disabled' : ''}>${LEVEL_LIST.map(([k, t]) => `<option value="${k}" ${st.level === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="about">${{ easy: 'משחק חלש בכוונה. זיכרון אנושי.', medium: 'שיקול דעת טוב, בלי הדמיות. זיכרון אנושי.', hard: 'מריץ הדמיות לפני החלטות. זיכרון אנושי מעולה.', daring: 'רודף אחרי סיבובים ענקיים וקנסטות עולות, ומוותר על יציאות מהירות. חזק כמעט כמו קשה. זוכר כל קלף.', expert: 'מריץ הדמיות וזוכר כל קלף שנראה.' }[st.level] || ''}</div>` + `<label class="mrow"><span>הצצה בקופה ובהיסטוריה</span><select id="hlp" ${st.seat < 0 ? 'disabled' : ''}><option value="on" ${st.helpers !== false ? 'selected' : ''}>מותר</option><option value="off" ${st.helpers === false ? 'selected' : ''}>אסור</option></select></label>`;
 const bindLevel = () => { const hp = $('#hlp'); if (hp) hp.onchange = () => send({ t: 'helpers', on: hp.value === 'on' }); const e = $('#lvl'); if (e) e.onchange = () => { send({ t: 'level', level: e.value }); st.level = e.value; if ($('#hm')) showMenu(); }; };
-const actText = a => (a.type === 'draw' ? 'לקחת מהחבילה' : a.type === 'take' ? 'לקחת ערימה' : a.type === 'discard' ? 'לזרוק ' + mini(a.card) : 'להוריד ' + a.ops.map(o => o.cards.map(mini).join('')).join(' | '));
+const actText = a => (a.type === 'draw' ? 'לקחת מהחפיסה' : a.type === 'take' ? 'לקחת קופה' : a.type === 'discard' ? 'לזרוק ' + mini(a.card) : 'להוריד ' + a.ops.map(o => o.cards.map(mini).join('')).join(' | '));
 // The computer's reasons, in a few sentences: only the moments that mattered this round.
 const RN = { 11: 'נסיכים', 12: 'מלכות', 13: 'מלכים', 14: 'אסים' }, rankName = r => RN[r] ?? `${r}`;
 const SUITN = ['עלה', 'לב', 'יהלום', 'תלתן'];
@@ -667,8 +677,8 @@ const pts = n => (Math.abs(n) >= 1000 ? fmt(Math.round(n / 50) * 50) : Math.roun
 function sentence(x) {
   const n = `<b>${esc(N(x.seat))}</b>`, sim = (g, s) => (g >= 600 ? ` ${s.replace('בכ-# נקודות', 'בהרבה').replace('בערך # נקודות', 'הרבה נקודות').replace('בכ-#', 'בהרבה')}` : g >= 40 ? ` ${s.replace('#', pts(g))}` : ''), cs = a => `<span dir="ltr" class="cs">${a.map(small).join('')}</span>`;
   switch (x.k) {
-    case 'take': return `${n} לקח את הערימה (${x.n} קלפים${x.w ? `, ${x.w === 1 ? 'כולל ג׳וקר' : `כולל ${x.w} ג׳וקרים`}` : ''}) עם ${rankName(RANK[x.top])} מהיד.${x.open ? ' זו הייתה גם ההורדה הראשונה של הזוג.' : ''}${sim(x.gain, 'בהדמיות של המשך הסיבוב, זה היה טוב מלשלוף מהחבילה בכ-# נקודות.')}`;
-    case 'skip': return `${n} יכול היה לקחת ערימה של ${x.n} קלפים, ובחר לשלוף מהחבילה.${x.oppMin <= 4 ? ` ליריב נשארו רק ${x.oppMin} קלפים, וערימה גדולה ביד נספרת במינוס אם הוא יוצא.` : ''}${sim(x.gain, 'בהדמיות, הלקיחה הייתה עולה לזוג בערך # נקודות.')}`;
+    case 'take': return `${n} לקח את הקופה (${x.n} קלפים${x.w ? `, ${x.w === 1 ? 'כולל ג׳וקר' : `כולל ${x.w} ג׳וקרים`}` : ''}) עם ${rankName(RANK[x.top])} מהיד.${x.open ? ' זו הייתה גם ההורדה הראשונה של הזוג.' : ''}${sim(x.gain, 'בהדמיות של המשך הסיבוב, זה היה טוב מלשלוף מהחפיסה בכ-# נקודות.')}`;
+    case 'skip': return `${n} יכול היה לקחת קופה של ${x.n} קלפים, ובחר לשלוף מהחפיסה.${x.oppMin <= 4 ? ` ליריב נשארו רק ${x.oppMin} קלפים, וקופה גדולה ביד נספרת במינוס אם הוא יוצא.` : ''}${sim(x.gain, 'בהדמיות, הלקיחה הייתה עולה לזוג בערך # נקודות.')}`;
     case 'out': return `${n} יצא וסיים את הסיבוב. ${!x.oppCan ? 'ליריבים עוד לא הייתה קנסטה, אז כל מה שהורידו נספר להם במינוס.' : x.opp >= 10 ? `ליריבים נשארו ${x.opp} קלפים ביד, שנספרים להם במינוס.` : 'סיום מוקדם שמר על היתרון.'}${x.mate >= 8 ? ` המחיר: לשותף נשארו ${x.mate} קלפים ביד.` : ''}`;
     case 'stay': return `${n} יכול היה לצאת, אבל המשיך לשחק.${sim(x.gain, 'ההדמיות העריכו שעוד סבב יוסיף לזוג בערך # נקודות.')}${x.mate >= 6 ? ` לשותף היו עוד ${x.mate} קלפים ביד.` : ''}`;
     case 'canasta': {
@@ -677,10 +687,10 @@ function sentence(x) {
       if (x.kind === 'clean') return `${n} סגר קנסטה אדומה של ${rankName(r)}, בלי ג׳וקרים. זה 500 נקודות.`;
       return `${n} סגר קנסטה שחורה של ${rankName(r)} בעזרת ${x.w === 1 ? 'ג׳וקר' : `${x.w} ג׳וקרים`}.${x.left >= x.need ? ` עוד היו בחוץ ${x.left} קלפי ${rankName(r)}, אבל 300 נקודות בטוחות עכשיו עדיפות על המתנה לקנסטה אדומה.` : ` לא נשארו מספיק ${rankName(r)} בחוץ לקנסטה אדומה.`}`;
     }
-    case 'freeze': return `${n} זרק ${small(x.card)} כדי להקפיא ערימה של ${x.n} קלפים. מעכשיו צריך ${x.need} קלפים זהים מהיד כדי לקחת אותה.`;
-    case 'block': return `${n} זרק 3 שחור כדי ש${esc(N(x.next))} לא יוכל לקחת ערימה של ${x.n} קלפים בתור הבא.`;
-    case 'safe': return `${n} זרק ${small(x.card)} לערימה של ${x.n} קלפים, כי זה נראה לו הקלף הבטוח ביותר.${x.seen >= 3 ? ` כבר נראו ${x.seen} קלפי ${rankName(RANK[x.card])}, ` : ' '}הוא העריך את הסיכוי ש${esc(N(x.next))} מחזיק זוג כזה בכ-${Math.max(1, x.risk)}%.`;
-    case 'hold': return `${n} יכול היה להוריד ${cs(x.cards)} ובחר להשאיר אותם ביד.${sim(x.gain, 'בהדמיות, להחזיק אותם היה טוב יותר בכ-# נקודות.')} יד מלאה שומרת זוגות ללקיחת ערימה, ומסתירה מהיריבים מה כדאי לא לזרוק.`;
+    case 'freeze': return `${n} זרק ${small(x.card)} כדי להקפיא קופה של ${x.n} קלפים. מעכשיו צריך ${x.need} קלפים זהים מהיד כדי לקחת אותה.`;
+    case 'block': return `${n} זרק 3 שחור כדי ש${esc(N(x.next))} לא יוכל לקחת קופה של ${x.n} קלפים בתור הבא.`;
+    case 'safe': return `${n} זרק ${small(x.card)} לקופה של ${x.n} קלפים, כי זה נראה לו הקלף הבטוח ביותר.${x.seen >= 3 ? ` כבר נראו ${x.seen} קלפי ${rankName(RANK[x.card])}, ` : ' '}הוא העריך את הסיכוי ש${esc(N(x.next))} מחזיק זוג כזה בכ-${Math.max(1, x.risk)}%.`;
+    case 'hold': return `${n} יכול היה להוריד ${cs(x.cards)} ובחר להשאיר אותם ביד.${sim(x.gain, 'בהדמיות, להחזיק אותם היה טוב יותר בכ-# נקודות.')} יד מלאה שומרת זוגות ללקיחת קופה, ומסתירה מהיריבים מה כדאי לא לזרוק.`;
     case 'open': return `${n} פתח את הזוג עם ${x.val} נקודות (המינימום היה ${x.min}).`;
     default: return '';
   }
@@ -704,8 +714,8 @@ const worth = (x, lvl = 'normal') => { const L = COACH_LEVELS[lvl === 'off' ? 'n
 const pct = p => Math.round(p * 100) + '%';
 function moveName(a) {
   if (!a) return '';
-  if (a.type === 'take') return 'לקחת את הערימה';
-  if (a.type === 'draw') return 'למשוך מהחבילה';
+  if (a.type === 'take') return 'לקחת את הקופה';
+  if (a.type === 'draw') return 'למשוך מהחפיסה';
   if (a.type === 'meld') return 'לצאת';
   return 'לזרוק ' + small(a.card);
 }
@@ -714,8 +724,8 @@ const RNAME = { 4: 'ארבע', 5: 'חמש', 6: 'שש', 7: 'שבע', 8: 'שמונ
 const rk = r => (r >= 11 ? RNAME[r] : `קלפי ${r}`), rkThe = r => (r >= 11 ? 'ה' + RNAME[r] : `ה-${r}`), pairOf = r => (r >= 11 ? RNAME[r] : r);
 function safeText(sf, who) {
   if (!sf) return '';
-  return { black3: '3 שחור חוסם את הערימה לבא בתור', freeze: `ג׳וקר מקפיא את הערימה (אחריו צריך ${sf.need} קלפים זהים כדי לקחת)`,
-    theyThrew: `${who} עצמו זרק ${rk(sf.rank)} לאחרונה, אז כנראה אין לו זוג`, theyPassed: `${who} ויתר על הערימה כשהיה בה ${rk(sf.rank)} למעלה`,
+  return { black3: '3 שחור חוסם את הקופה לבא בתור', freeze: `ג׳וקר מקפיא את הקופה (אחריו צריך ${sf.need} קלפים זהים כדי לקחת)`,
+    theyThrew: `${who} עצמו זרק ${rk(sf.rank)} לאחרונה, אז כנראה אין לו זוג`, theyPassed: `${who} ויתר על הקופה כשהיה בה ${rk(sf.rank)} למעלה`,
     seen: sf.out != null ? (sf.out ? `${rk(sf.rank)}: לכל היותר ${sf.out} בידיים של האחרים, אז קשה שיהיה לו זוג` : `אין עוד ${rk(sf.rank)} בידיים של אחרים`) : `כבר נראו ${sf.seen} מתוך 8 ${rk(sf.rank)}, אז קשה שיהיה לו זוג` }[sf.k] || '';
 }
 // ---- facts behind a verdict, in the words a player uses at the table ----
@@ -725,8 +735,8 @@ const roundsAgo = n => (n <= 1 ? 'בסבב הקודם' : `לפני ${n} סבבי
 function riskFacts(f, who) { // why the next player may well hold a pair of this rank
   if (!f) return '';
   const o = [];
-  if (f.known >= 2) o.push(`${who} לקח ${rk(f.r)} מהערימה ${roundsAgo(f.knownAgo)} והם עדיין אצלו`);
-  else if (f.known === 1) o.push(`${who} לקח ${one(f.r)} מהערימה ${roundsAgo(f.knownAgo)} והוא עדיין אצלו, אז חסר לו רק עוד אחד`);
+  if (f.known >= 2) o.push(`${who} לקח ${rk(f.r)} מהקופה ${roundsAgo(f.knownAgo)} והם עדיין אצלו`);
+  else if (f.known === 1) o.push(`${who} לקח ${one(f.r)} מהקופה ${roundsAgo(f.knownAgo)} והוא עדיין אצלו, אז חסר לו רק עוד אחד`);
   if (!f.threwEver && f.known < 2 && (f.throws ?? 3) >= 3) o.push(`הוא לא זרק ${rk(f.r)} בכל הסיבוב`); // only once he has thrown a few times
   if (f.out >= 3 && f.known < 2) o.push(`בידיים של האחרים נשארו עד ${f.out} ${rk(f.r)}`);
   return o.slice(0, 2).join(', ו');
@@ -735,7 +745,7 @@ function safeFacts(f, sg, who) { // why the other card was less likely to give i
   if (sg) return safeText(sg, who);
   if (!f) return '';
   if (f.threwAgo) return `${who} עצמו זרק ${rk(f.r)} ${throwsAgo(f.threwAgo)}`;
-  if (f.passedAgo) return `${who} ויתר על הערימה ${roundsAgo(f.passedAgo)} כש${one(f.r)} היה למעלה`;
+  if (f.passedAgo) return `${who} ויתר על הקופה ${roundsAgo(f.passedAgo)} כש${one(f.r)} היה למעלה`;
   if (f.out <= 2) return f.out ? `נשארו בחוץ רק ${f.out} ${rk(f.r)}` : `אין עוד ${rk(f.r)} בידיים של אחרים`;
   return '';
 }
@@ -752,23 +762,23 @@ function roleText(r) {
 function whyText(w, x) {
   const who = esc(N(w.who ?? x.next)), threw = x.verdict === 'best' ? 'טוב שלא זרקת' : 'זרקת';
   switch (w.k) {
-    case 'knownPair': return `${who} לקח מהערימה ${w.f?.knownAgo ? roundsAgo(w.f.knownAgo) + ' ' : 'קודם '}${w.n === 2 ? 'שני' : w.n} ${rk(w.rank)} והם עדיין אצלו, ${x.verdict === 'best' ? `אז טוב שלא זרקת לו עוד אחד` : `אז קלף כזה נותן לו את הערימה (${w.pile} קלפים)`}.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח: ${safeText(w.safe, who)}.` : ''}`;
-    case 'liveRank': return `הערימה גדולה (${w.pile} קלפים), ו${rk(w.rank)} עוד "חיים"${w.f && (w.f.known === 1 || !w.f.threwEver) ? ` (${riskFacts({ ...w.f, out: 0 }, who)})` : ''}: ${w.unseen != null ? `בידיים של האחרים יש עוד ${w.unseen}` : `נראו רק ${w.seen} מתוך 8`}, אז ייתכן של${who} יש זוג.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח יותר: ${safeText(w.safe, who)}.` : ''}`;
+    case 'knownPair': return `${who} לקח מהקופה ${w.f?.knownAgo ? roundsAgo(w.f.knownAgo) + ' ' : 'קודם '}${w.n === 2 ? 'שני' : w.n} ${rk(w.rank)} והם עדיין אצלו, ${x.verdict === 'best' ? `אז טוב שלא זרקת לו עוד אחד` : `אז קלף כזה נותן לו את הקופה (${w.pile} קלפים)`}.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח: ${safeText(w.safe, who)}.` : ''}`;
+    case 'liveRank': return `הקופה גדולה (${w.pile} קלפים), ו${rk(w.rank)} עוד "חיים"${w.f && (w.f.known === 1 || !w.f.threwEver) ? ` (${riskFacts({ ...w.f, out: 0 }, who)})` : ''}: ${w.unseen != null ? `בידיים של האחרים יש עוד ${w.unseen}` : `נראו רק ${w.seen} מתוך 8`}, אז ייתכן של${who} יש זוג.${w.safe && w.gc != null ? ` ${small(w.gc)} היה בטוח יותר: ${safeText(w.safe, who)}.` : ''}`;
     case 'ownFit': return x.verdict === 'best' ? `טוב ששמרת את ${small(w.card)}: הוא מתאים ל${w.seq ? 'רצף' : 'סדרת ' + rkThe(w.rank)} שלכם על השולחן.` : `${small(w.card)} מתאים ל${w.seq ? 'רצף' : 'סדרת ' + rkThe(w.rank)} שלכם על השולחן. עדיף להוריד אותו ${w.seq ? 'אליו' : 'אליה'} ולזרוק קלף אחר.`;
-    case 'brokePair': return `${x.verdict === 'best' ? 'טוב ששמרת את ' : 'זרקת אחד מ'}זוג ${rkThe(w.rank)}. זוג ביד הוא מה שמאפשר לקחת את הערימה כשמישהו זורק ${pairOf(w.rank)}.`;
-    case 'wastedWild': return x.verdict === 'best' ? `טוב שלא זרקת ג׳וקר: הוא סוגר קנסטה, ולהקפיא בו ערימה של ${w.pile} קלפים זה בזבוז.` : `ג׳וקר שווה הרבה: הוא סוגר קנסטה. להקפיא בו ערימה של ${w.pile} קלפים זה בזבוז.`;
+    case 'brokePair': return `${x.verdict === 'best' ? 'טוב ששמרת את ' : 'זרקת אחד מ'}זוג ${rkThe(w.rank)}. זוג ביד הוא מה שמאפשר לקחת את הקופה כשמישהו זורק ${pairOf(w.rank)}.`;
+    case 'wastedWild': return x.verdict === 'best' ? `טוב שלא זרקת ג׳וקר: הוא סוגר קנסטה, ולהקפיא בו קופה של ${w.pile} קלפים זה בזבוז.` : `ג׳וקר שווה הרבה: הוא סוגר קנסטה. להקפיא בו קופה של ${w.pile} קלפים זה בזבוז.`;
     case 'couldOut': return `יכולתם לצאת עכשיו${!w.oppCan ? ', ולהם עוד אין קנסטה, אז כל מה שהורידו היה נספר להם במינוס' : w.opp >= 10 ? `, ולהם ${w.opp} קלפים ביד שהיו נספרים במינוס` : ''}.`;
-    case 'shouldTake': if (w.opens) return `${x.verdict === 'best' ? 'טוב שלקחת את הערימה' : 'כדאי היה לקחת את הערימה'}: איתה ${x.verdict === 'best' ? 'יכולתם' : 'הייתם יכולים'} לרדת כבר עכשיו (עד ${w.opens.value} נקודות, המינימום ${w.opens.min}).${w.n > 1 ? ` בערימה ${w.n} קלפים.` : ''}`;
-      return `${x.verdict === 'best' ? 'טוב שלקחת את הערימה' : 'כדאי היה לקחת את הערימה'}: ${w.n === 1 ? 'קלף אחד' : w.n + ' קלפים'}${w.wild ? `, כולל ${w.wild === 1 ? 'ג׳וקר' : w.wild + ' ג׳וקרים'}` : ''}${w.useful ? `, ${w.useful} מהם מתאימים לקלפים שלכם` : ''}.`;
-    case 'lateTake': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. ערימה של ${w.n} קלפים (${w.pts} נקודות) ביד הופכת למינוס אם הוא יוצא.`;
-    case 'junkTake': return `בערימה היו ${w.n} קלפים שכמעט לא מתאימים לכם. הם רק מנפחים את היד.`;
+    case 'shouldTake': if (w.opens) return `${x.verdict === 'best' ? 'טוב שלקחת את הקופה' : 'כדאי היה לקחת את הקופה'}: איתה ${x.verdict === 'best' ? 'יכולתם' : 'הייתם יכולים'} לרדת כבר עכשיו (עד ${w.opens.value} נקודות, המינימום ${w.opens.min}).${w.n > 1 ? ` בקופה ${w.n} קלפים.` : ''}`;
+      return `${x.verdict === 'best' ? 'טוב שלקחת את הקופה' : 'כדאי היה לקחת את הקופה'}: ${w.n === 1 ? 'קלף אחד' : w.n + ' קלפים'}${w.wild ? `, כולל ${w.wild === 1 ? 'ג׳וקר' : w.wild + ' ג׳וקרים'}` : ''}${w.useful ? `, ${w.useful} מהם מתאימים לקלפים שלכם` : ''}.`;
+    case 'lateTake': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. קופה של ${w.n} קלפים (${w.pts} נקודות) ביד הופכת למינוס אם הוא יוצא.`;
+    case 'junkTake': return `בקופה היו ${w.n} קלפים שכמעט לא מתאימים לכם. הם רק מנפחים את היד.`;
     case 'missedCanasta': return `יכולתם לסגור עכשיו קנסטה${w.clean ? ' אדומה' : ''} של ${w.seq ? 'הרצף' : pairOf(w.rank)} (להוסיף ${w.cards.map(small).join('')}).${w.clean ? ' אדומה שווה 500. כשמחכים, היא נוטה להיסגר אחר כך עם ג׳וקר, ואז היא שחורה ושווה 300.' : ' כשמחכים, היא עלולה לא להיסגר לפני שהם יוצאים.'}`;
-    case 'meldedPairAway': return `השארת ביד פחות מזוג ${pairOf(w.rank)}. זוג ${pairOf(w.rank)} ביד הוא מה שמאפשר לקחת את הערימה כשמישהו זורק ${pairOf(w.rank)}.`;
+    case 'meldedPairAway': return `השארת ביד פחות מזוג ${pairOf(w.rank)}. זוג ${pairOf(w.rank)} ביד הוא מה שמאפשר לקחת את הקופה כשמישהו זורק ${pairOf(w.rank)}.`;
     case 'heldTooMuch': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. ${w.groups ? `${w.open ? `אפשר היה לרדת: ${w.groups.map(g => g.map(small).join('')).join(' + ')} = ${w.total} נקודות (המינימום ${w.min})` : `אפשר היה להוריד ${w.groups.map(g => g.map(small).join('')).join(' + ')}`}` : `השארתם ביד קלפים שאפשר היה להוריד (${w.cards.map(small).join('')})`}, ואם הם יוצאים הם נספרים לכם במינוס, בערך ${w.pts} נקודות.`;
-    case 'safeThrow': if (x.after) return `${small(w.card)} נראה בטוח (${safeText(w.safe, who)}), אבל הפעם ${who} לקח איתו את הערימה. גם מהלך טוב לא תמיד מצליח.`;
-      return `${small(w.card)} היה בטוח: ${safeText(w.safe, who)}.${w.risky != null ? ` ${small(w.risky)} היה עלול לתת ל${who} ערימה של ${w.pile} קלפים.` : ''}`;
+    case 'safeThrow': if (x.after) return `${small(w.card)} נראה בטוח (${safeText(w.safe, who)}), אבל הפעם ${who} לקח איתו את הקופה. גם מהלך טוב לא תמיד מצליח.`;
+      return `${small(w.card)} היה בטוח: ${safeText(w.safe, who)}.${w.risky != null ? ` ${small(w.risky)} היה עלול לתת ל${who} קופה של ${w.pile} קלפים.` : ''}`;
     case 'simTake': {
-      const rf = riskFacts(w.fb, who), sf = safeFacts(w.fg, w.sg, who), nums = `${who} לקח את הערימה (${w.pile} קלפים) ב-${w.a}% מההדמיות אחרי ${small(w.card)}, וב-${w.b}% אחרי ${small(w.gc)}`;
+      const rf = riskFacts(w.fb, who), sf = safeFacts(w.fg, w.sg, who), nums = `${who} לקח את הקופה (${w.pile} קלפים) ב-${w.a}% מההדמיות אחרי ${small(w.card)}, וב-${w.b}% אחרי ${small(w.gc)}`;
       if (!rf && !sf) return `בהדמיות של המשך הסיבוב, ${nums}.`;
       return `${rf ? `${small(w.card)} מסוכן: ${rf}.` : ''}${sf ? ` ${small(w.gc)} בטוח יותר: ${sf}.` : ''} (${nums}.)`;
     }
@@ -780,10 +790,10 @@ function whyText(w, x) {
   }
 }
 const TIPS = {
-  knownPair: 'לפני שזורקים לערימה גדולה, בודקים מה הבא בתור לקח מהערימה ומה הוא זרק לאחרונה. 3 שחור, או קלף שהוא עצמו זרק, הם הבטוחים.',
-  brokePair: 'זוג טבעי ביד הוא הכרטיס לערימה. שומרים זוג, במיוחד כשהערימה גדלה.', ownFit: 'קלף שמתאים לסדרה שלכם על השולחן מורידים, לא זורקים.',
-  wastedWild: 'ג׳וקרים שומרים לסגירת קנסטה. מקפיאים רק ערימה גדולה.', couldOut: 'יש קנסטה ויד קטנה? יוצאים לפני שהם מתקרבים.',
-  shouldTake: 'ערימה עם הרבה קלפים שמתאימים לכם, או עם ג׳וקרים, לוקחים.', lateTake: 'כשהיריב עומד לצאת, לא מנפחים את היד בערימה.',
+  knownPair: 'לפני שזורקים לקופה גדולה, בודקים מה הבא בתור לקח מהקופה ומה הוא זרק לאחרונה. 3 שחור, או קלף שהוא עצמו זרק, הם הבטוחים.',
+  brokePair: 'זוג טבעי ביד הוא הכרטיס לקופה. שומרים זוג, במיוחד כשהקופה גדלה.', ownFit: 'קלף שמתאים לסדרה שלכם על השולחן מורידים, לא זורקים.',
+  wastedWild: 'ג׳וקרים שומרים לסגירת קנסטה. מקפיאים רק קופה גדולה.', couldOut: 'יש קנסטה ויד קטנה? יוצאים לפני שהם מתקרבים.',
+  shouldTake: 'קופה עם הרבה קלפים שמתאימים לכם, או עם ג׳וקרים, לוקחים.', lateTake: 'כשהיריב עומד לצאת, לא מנפחים את היד בקופה.',
   missedCanasta: 'אפשר לסגור קנסטה עכשיו? סוגרים, במיוחד אדומה.', heldTooMuch: 'כשליריב נשארו מעט קלפים, מורידים כל מה שאפשר.' };
 TIPS.liveRank = TIPS.knownPair; TIPS.safeThrow = TIPS.knownPair; TIPS.meldedPairAway = TIPS.brokePair; TIPS.junkTake = TIPS.lateTake; TIPS.simTake = TIPS.knownPair;
 const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed' };
@@ -807,7 +817,7 @@ const ptsText = x => (Math.max(...(st.game?.scores || [0])) >= 8000 ? 'משפר 
 function coachText(x) {
   if (x.kind === 'turn') return `בתור הזה: ${(x.why || []).map(w => whyText(w, x)).join(' ')} (${ptsText(x)})${tipLine(x)}`;
   const pts = ptsText(x);
-  const fed = x.after && x.kind === 'discard' && x.verdict === 'worse' ? `ואכן, אחרי שזרקת ${small(x.mine.a.card)}, ${esc(N(x.after.who))} לקח את הערימה (${x.after.n} קלפים).` : '';
+  const fed = x.after && x.kind === 'discard' && x.verdict === 'worse' ? `ואכן, אחרי שזרקת ${small(x.mine.a.card)}, ${esc(N(x.after.who))} לקח את הקופה (${x.after.n} קלפים).` : '';
   const why = [...(x.why || []).map(w => whyText(w, x)), fed].filter(Boolean).join(' ');
   if (x.verdict === 'best') return `מהלך טוב (${pts} יותר מ${moveName(x.best.a)}). ${why}${tipLine(x)}`;
   return `${moveName(x.best.a)} היה עדיף על ${moveName(x.mine.a)} (${pts}). ${why}${tipLine(x)}`;
@@ -818,9 +828,9 @@ function board(sn) {
   const chip = m => `<span class="kc ${m.n >= 7 ? (m.t === 'seq' ? 'rise' : m.w ? 'dirty' : 'clean') : ''}">${m.t === 'seq' ? `${rn(m.lo)}–${rn(m.hi)}${SYM[m.s]}` : rn(m.r)}${m.t === 'seq' ? '' : `×${m.n}`}${m.w ? `<i>(${m.w} ג׳)</i>` : ''}</span>`;
   const hand = sorted(sn.hand).map(c => `<span class="${c === sn.thrown ? 'kt' : c === sn.better ? 'kg' : ''}">${small(c)}</span>`).join('');
   return `<div class="kb"><div><b>אתם:</b> ${sn.us.map(chip).join('') || '—'}</div><div><b>הם:</b> ${sn.them.map(chip).join('') || '—'}</div>
-    <div><b>ערימה:</b> ${sn.top >= 0 ? small(sn.top) : '—'} (${sn.pile} קלפים)</div><div class="kh" dir="ltr">${hand}</div></div>`;
+    <div><b>קופה:</b> ${sn.top >= 0 ? small(sn.top) : '—'} (${sn.pile} קלפים)</div><div class="kh" dir="ltr">${hand}</div></div>`;
 }
-const when = x => (x.pile != null ? `כשבערימה היו ${x.pile} קלפים` : `תור ${x.turn}`);
+const when = x => (x.pile != null ? `כשבקופה היו ${x.pile} קלפים` : `תור ${x.turn}`);
 function showCoach() { // end of round: the key mistake and the best move per player, then the other clear notes
   const list = (st.coach || []).filter(x => worth(x, coachLvl)), people = [...new Set(list.map(x => x.seat))];
   const part = s => {
@@ -846,7 +856,7 @@ function showMoment(x) {
   const hand = sorted(sn.hand).map(c => `<span class="mh ${c === sn.thrown ? 'kt' : c === sn.better ? 'kg' : ''}">${mc(c)}</span>`).join('');
   modal.innerHTML = `<div class="box"><h2>הלוח בתור ${x.turn}</h2><p class="why" style="margin-top:0">${coachText(x)}</p>
     ${zone(sn.themFull, 'הם', 'them-c', sn.red3?.[1] || 0)}
-    <div style="display:flex;gap:10px;align-items:center;justify-content:center;margin:6px 0;direction:ltr">${sn.top >= 0 ? mc(sn.top) : ''}<span style="direction:rtl">ערימה: ${sn.pile} קלפים</span></div>
+    <div style="display:flex;gap:10px;align-items:center;justify-content:center;margin:6px 0;direction:ltr">${sn.top >= 0 ? mc(sn.top) : ''}<span style="direction:rtl">קופה: ${sn.pile} קלפים</span></div>
     ${zone(sn.usFull, 'אנחנו', 'us-c', sn.red3?.[0] || 0)}
     <div style="margin-top:6px"><b>היד של ${esc(N(x.seat))}:</b></div><div class="mhand" dir="ltr">${hand}</div>
     <div style="font-size:12px;opacity:.75">באדום: הקלף שנזרק. בירוק: מה שהיה עדיף.</div>
@@ -862,13 +872,13 @@ function showRules() {
   <li><b>רצף עולה:</b> 3 קלפים ומעלה ברצף מאותה צורה, מ-4 עד A, בלי ג׳וקרים. אי אפשר לחבר שני רצפים. קנסטה עולה היא בדיוק 7 קלפים, ואי אפשר להוסיף לה.</li>
   <li><b>קנסטה</b> = 7 ומעלה: אדומה (בלי ג׳וקרים) 500, שחורה (עם ג׳וקרים) 300, עולה 1,500.</li>
   <li><b>הורדה ראשונה:</b> 50 (עד 1,495, גם במינוס), 90 (עד 2,995), 120 (עד 4,995), 150 (מ-5,000). קנסטה עולה שלמה מותרת תמיד.</li>
-  <li><b>לקיחת ערימה:</b> שני קלפים תואמים מהיד. כל ג׳וקר בערימה מוסיף עוד קלף תואם. 3 שחור או ג׳וקר בראש חוסמים. לרצף: רק אם הקלף משלים מהיד קנסטה עולה.</li>
+  <li><b>לקיחת קופה:</b> שני קלפים תואמים מהיד. כל ג׳וקר בקופה מוסיף עוד קלף תואם. 3 שחור או ג׳וקר בראש חוסמים. לרצף: רק אם הקלף משלים מהיד קנסטה עולה.</li>
   <li><b>יציאה:</b> צריך קנסטה וחייבים לזרוק קלף אחרון. 300 נקודות.</li>
   <li><b>בלי קנסטה:</b> השולחן, היד וה-3 האדומים במינוס.</li>
   <li><b>הצצה והיסטוריה:</b> אפשר לכבות בתפריט, ואז רואים רק את הקלף העליון ואת המהלך האחרון.</li>
   <li><b>המחשב:</b> רואה רק מה שכל שחקן רואה. עד "קשה" הוא זוכר כמו שחקן טוב מאוד: בעיקר קלפים שחשובים לו, ושוכח עם הזמן. ב"קשה מדי" הוא זוכר כל קלף שנראה.</li>
-  <li><b>3 אדום:</b> 100 (ארבעה: 800). נגמרה החבילה: מערבבים את הערימה. מנצחים ב-10,000.</li></ul>
-  <b>איך משחקים כאן:</b> מקישים על קלפים כדי לבחור, ואז על הכפתור. אפשר להכין סדרות בכל רגע, גם כשזה לא התור שלך, ולראות כמה חסר. בהורדה הראשונה מכינים כמה סדרות ואז "לרדת". לרדת עם הערימה: לוחצים על הערימה, מוסיפים סדרות מהיד עד למינימום, ואז "לקחת ולרדת". סימן הפח הוא זריקה, והשולחן הוא הורדה. כפתור הסיכה מסמן קלפים בצבע, ורק לך זה נראה.<div class="btns"><button id="x">סגירה</button></div></div>`;
+  <li><b>3 אדום:</b> 100 (ארבעה: 800). נגמרה החפיסה: מערבבים את הקופה. מנצחים ב-10,000.</li></ul>
+  <b>איך משחקים כאן:</b> מקישים על קלפים כדי לבחור, ואז על הכפתור. אפשר להכין סדרות בכל רגע, גם כשזה לא התור שלך, ולראות כמה חסר. בהורדה הראשונה מכינים כמה סדרות ואז "לרדת". לרדת עם הקופה: לוחצים על הקופה, מוסיפים סדרות מהיד עד למינימום, ואז "לקחת ולרדת". סימן הפח הוא זריקה, והשולחן הוא הורדה. כפתור הסיכה מסמן קלפים בצבע, ורק לך זה נראה.<div class="btns"><button id="x">סגירה</button></div></div>`;
   close('#x');
 }
 document.addEventListener('fullscreenchange', () => st?.game && render());

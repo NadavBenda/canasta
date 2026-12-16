@@ -40,14 +40,14 @@ input{font:inherit;padding:12px;border-radius:10px;border:0;width:100%;text-alig
 .staged{display:flex;gap:5px;flex-wrap:wrap;align-items:center;padding:3px 6px;background:#f2c14e2e;flex:none;direction:ltr;font-size:13px}
 .sg{border:2px dashed #f2c14e;border-radius:7px;padding:2px;line-height:0}.sg.pl-g{border-color:#41d17e;border-style:solid}.staged .tot{flex:1;text-align:center}.staged button{min-height:34px;padding:2px 12px}
 #replay{margin:2px 8px;min-height:30px;padding:2px;flex:none;font-size:13px}
-.hand{padding:13px 8px 3px;flex:none;background:#0e3d21;direction:ltr}.row{display:flex;justify-content:center;margin-bottom:calc(var(--cw)*-.27)}.row:last-child{margin-bottom:0}
+.hand{padding:12px 8px 3px;flex:none;background:#0e3d21;direction:ltr}.row{display:flex;justify-content:center;margin-bottom:calc(var(--cw)*-.27)}.row:last-child{margin-bottom:0}
 .hand{--cw:52px;--ov:0px}.card{position:relative;width:var(--cw);height:calc(var(--cw)*1.423);flex:none;border-radius:7px;box-shadow:-1px 1px 2px #0006}.card .face{width:100%;height:100%;display:block}
 .card.sel{transform:translateY(-12px);box-shadow:0 0 0 3px #f2c14e}.card.new{box-shadow:0 0 0 3px #41d17e}.card.sel.new{box-shadow:0 0 0 3px #f2c14e}
 .pin{position:absolute;top:21px;left:18px;width:19px;height:19px}
 .acts{display:flex;gap:5px;padding:5px 6px calc(6px + env(safe-area-inset-bottom));background:#0e3d21;flex:none}
 .acts button{flex:1;padding:6px 2px;font-size:15px;white-space:nowrap}.acts .sm{flex:0 0 40px;background:#2f7a4c;color:#fff}.acts .sm.lit{box-shadow:0 0 0 2px #f2c14e}
 button:disabled{background:#777!important;color:#ddd!important;opacity:.55}
-.status{text-align:center;font-weight:700;font-size:12.500px;line-height:20px;flex:none;background:#0e3d21}.status.me{background:#f2c14e;color:#222}
+.status{text-align:center;font-weight:700;font-size:12px;line-height:16px;flex:none;background:#0e3d21}.status.me{background:#f2c14e;color:#222}
 #fx{position:fixed;inset:0;pointer-events:none;z-index:15;overflow:hidden}.flyer{position:absolute;left:0;top:0;width:calc(44px * var(--z,1));height:calc(63px * var(--z,1));filter:drop-shadow(0 4px 6px #0008)}
 #toast{position:fixed;left:50%;bottom:calc(235px * var(--z,1));font-size:calc(15px * var(--z,1));transform:translateX(-50%);background:#111d;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;max-width:88vw;text-align:center;z-index:30}#toast.on{opacity:1}#toast.big{font-size:20px;white-space:nowrap;background:#e0a100;color:#111}
 #modal:empty{display:none}#modal{position:fixed;inset:0;background:#000a;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px}
@@ -86,7 +86,7 @@ button.seat{color:#fff;background:#0003;font-weight:400}button.seat.picked{backg
 /* touch targets at least ~44px without making the top bar taller */
 .bar button{position:relative}.bar button::after{content:"";position:absolute;inset:-9px -7px}
 .card{-webkit-touch-callout:none;user-select:none}
-.status .mini{min-height:0;height:20px;padding:0 8px;font-size:12px;margin-inline-start:6px;vertical-align:middle}
+.status .mini{min-height:0;height:16px;padding:0 8px;font-size:12px;margin-inline-start:6px;vertical-align:middle}
 .stack b{font-weight:inherit}.stack b.big{color:#ff6b6b;font-weight:700}
 .pl.warn{border-color:#ff5a5a;background:#ff5a5a33}.pl.warn.turn{border-color:#fff}
 .story{font-size:13px;margin:8px 0 2px;padding:6px 8px;border-radius:8px;background:#0001;line-height:1.5}.story b{display:block;margin-bottom:2px}
@@ -140,7 +140,7 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .reviewing .revbar{order:1}
 /* middle row: stock and pile pushed left, a slimmer peek button, more room for the history */
 .mid{justify-content:flex-start;gap:4px;padding:3px 2px}
-#stock{width:62px;padding:3px 2px}#pile{width:92px;padding:3px 2px}
+#stock{width:56px;padding:3px 2px;margin-right:6px}#pile{width:92px;padding:3px 2px}
 #peek{min-height:40px;padding:2px 3px;font-size:10px}#peek .ic{width:16px;height:16px}
 .mid .log{margin-inline-start:2px}
 /* end of the game */

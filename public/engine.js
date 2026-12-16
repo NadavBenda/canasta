@@ -201,20 +201,20 @@ export function meld(g, seat, ops) {
 export function takePile(g, seat, ops) {
   need(g, seat, 'draw');
   const team = teamOf(seat), pile = g.pile;
-  if (!pile.length) bad('הערימה ריקה');
+  if (!pile.length) bad('הקופה ריקה');
   const top = pile[pile.length - 1];
-  if (isThree(top)) bad('3 שחור חוסם את הערימה');
-  if (isWild(top)) bad('אי אפשר לקחת כשיש ג׳וקר בראש הערימה');
+  if (isThree(top)) bad('3 שחור חוסם את הקופה');
+  if (isWild(top)) bad('אי אפשר לקחת כשיש ג׳וקר בראש הקופה');
   const first = ops && ops[0]; if (!first || !first.cards || !first.cards.length) bad('צריך לבחור קלפים מהיד שמתאימים לקלף העליון');
   const all = [top, ...first.cards], k = classify(all);
   let plan;
   if (k && k.type === 'seq') {
-    if (all.length < 7) bad('לקחת ערימה לרצף אפשר רק כשהקלף משלים מהיד קנסטה עולה');
+    if (all.length < 7) bad('לקחת קופה לרצף אפשר רק כשהקלף משלים מהיד קנסטה עולה');
     plan = planMelds(g, seat, [{ cards: all }, ...ops.slice(1)], top);
   } else {
     const n = pileNeed(pile), match = first.cards.filter(c => RANK[c] === RANK[top]).length;
     if (!first.cards.every(c => RANK[c] === RANK[top] || isWild(c))) bad('הקלפים לא תואמים לקלף העליון');
-    if (match < n) bad(`צריך ${n} קלפים תואמים מהיד` + (n > 2 ? ` (יש ${n - 2} ג׳וקרים בערימה)` : ''));
+    if (match < n) bad(`צריך ${n} קלפים תואמים מהיד` + (n > 2 ? ` (יש ${n - 2} ג׳וקרים בקופה)` : ''));
     plan = planMelds(g, seat, [{ cards: all }, ...ops.slice(1)], top);
   }
   checkOpen(g, team, plan);

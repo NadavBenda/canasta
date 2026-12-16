@@ -34,6 +34,7 @@ const OUT = process.argv[2], PORT = 8491, id = (r, s, d = 0) => d * 52 + s * 13 
       await p.goto('http://127.0.0.1:' + PORT + '/g/' + k); await p.waitForSelector('.hand .card'); await p.waitForTimeout(400);
       const box = await p.$eval('.mid', e => { const r = e.getBoundingClientRect(); return { x: 0, y: r.y - 4, width: 390, height: r.height + 8 }; });
       await p.screenshot({ path: `${OUT}/${k}.png`, clip: box });
+      await p.evaluate(() => { document.querySelector('#pile').classList.add('hot'); document.querySelector('#stock').classList.add('hot'); }); await p.screenshot({ path: `${OUT}/${k}-frame.png`, clip: box });
     }
     await p.goto('http://127.0.0.1:' + PORT + '/g/p0'); await p.waitForSelector('.hand .card'); await p.waitForTimeout(400);
     console.log('status height', await p.$eval('.status', e => e.getBoundingClientRect().height));

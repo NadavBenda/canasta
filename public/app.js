@@ -208,8 +208,9 @@ function pileFace(g) {
   // wilds lie sideways and peek out to the right; when a wild is on top it lies across the card under it, which stays readable
   const pc = g.pileCards || [g.pileTop], topWild = isWild(g.pileTop), under = topWild ? pc.findLast(c => !isWild(c)) : g.pileTop;
   const ws = pc.filter(isWild).slice(topWild ? -4 : -3), lay = topWild ? ws.slice(0, -1).slice(-3) : ws;
-  const side = (c, i, n) => `<div class="side" style="top:${12 + (i - (n - 1) / 2) * 14}px">${face(c)}</div>`;
-  return `<div class="pilew ${ws.length ? 'has-side' : ''}">${lay.map((c, i) => side(c, i, lay.length)).join('')}${under != null ? `<div class="up">${face(under)}</div>` : ''}${topWild ? `<div class="side across">${face(g.pileTop)}</div>` : ''}</div>`;
+  // only wilds in the pile: they lie on one another, each one under is shifted up and not sideways
+  const bare = under == null, side = (c, i, n) => `<div class="side" style="top:${bare ? 17 - 9 * (n - i) : 12 + (i - (n - 1) / 2) * 14}px">${face(c)}</div>`;
+  return `<div class="pilew ${bare ? 'bare' : ws.length ? 'has-side' : ''}">${lay.map((c, i) => side(c, i, lay.length)).join('')}${under != null ? `<div class="up">${face(under)}</div>` : ''}${topWild ? `<div class="side across">${face(g.pileTop)}</div>` : ''}</div>`;
 }
 function meldHtml(m, t, cls = '', attr = '') {
   const n = m.cards.length, w = E.countWild(m.cards), can = n >= 7, k = can ? (m.type === 'seq' ? 'rise' : w ? 'dirty' : 'clean') : '';

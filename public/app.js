@@ -23,6 +23,7 @@ function connect() {
     if (m.t === 'err') { sent = false; if (m.gone) { code = null; st = null; queue = []; history.replaceState(null, '', '/'); } play('error'); toast(m.m); render(); }
     if (m.t === 'log' && logWanted) { logWanted = false; drawLog(m.log); }
     if (m.t === 'habits') showHabits(m);
+    if (m.t === 'lan') showInvite(m.urls);
     if (m.t === 'state') { if (ver && m.ver && m.ver !== ver) return location.reload(); ver = m.ver; queue.push(m); pump(); } };
 }
 const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
@@ -58,10 +59,10 @@ function settle(m) { // put the real state on screen
     if (coachNote) { const upd = mineC.find(x => x.id === coachNote.id); if (upd) coachNote = { ...upd, shown: coachNote.shown, tipK: coachNote.tipK }; } // e.g. now we know he took the pile
     const fresh = mineC.filter(x => !coachSeen.has(x.id)); fresh.forEach(x => coachSeen.add(x.id));
     if (fresh.length && coachLvl !== 'off') { // several can arrive together (the throw and the whole turn): the most important one wins
-      const said = saidThisRound(m.code, g.round), lesson = x => (x.why || []).map(w => LESSON[w.k] || w.k);
-      const c = fresh.filter(x => worth(x, coachLvl) && lesson(x).some(k => !said.has(k))); // the same lesson once a round while playing; the summary has them all
+      const said = saidThisRound(m.code, g.round), lesson = x => (x.kind === 'out' ? [`out:${x.went}:${x.verdict}`] : (x.why || []).map(w => LESSON[w.k] || w.k));
+      const c = fresh.filter(x => worth(x, coachLvl) && ((x.kind === 'out' && coachLvl === 'chatty') || lesson(x).some(k => !said.has(k)))); // the same lesson once a round while playing; the summary has them all
       if (coachNote && !coachNote.shown) c.push(coachNote);
-      const top = c.sort((x, y) => y.gain - x.gain)[0];
+      const top = c.sort((x, y) => (y.kind === 'out') - (x.kind === 'out') || y.gain - x.gain)[0]; // going out or not comes first
       if (top && top !== coachNote) { coachNote = withTip(top, m.code); lesson(top).forEach(k => said.add(k)); saidThisRound(m.code, g.round, said); }
     }
     if (mine && g.phase === 'draw' && coachNote?.shown && !fresh.some(x => x.id === coachNote.id)) coachNote = null; // a note already seen goes away when my turn comes back
@@ -90,19 +91,19 @@ async function show(m) {
       upd({ stock: Math.max(0, g.stock - 1), counts: cnt(e.seat, 1), ...(mine ? { hand: b.hand.filter(c => g.hand.includes(c) || b.justDrawn.includes(c)), justDrawn: b.justDrawn } : {}) }); render(); await sleep(mine ? 0 : 450);
     } else if (e.t === 'red3') {
       await showRed3(e, b); upd({ red3: st.game.red3 }); render();
-    } else if (e.t === 'reshuffle') { play('shuffle'); toast('הקופה עורבבה לחפיסה חדשה'); upd({ stock: g.pileCount, pileCount: 0, pileTop: -1, pileWild: 0 }); render(); await sleep(500);
+    } else if (e.t === 'reshuffle') { play('shuffle'); toast('הקופה עורבבה לחפיסה חדשה'); upd({ stock: g.pileCount, pileCards: [], pileCount: 0, pileTop: -1, pileWild: 0 }); render(); await sleep(500);
     } else if (e.t === 'discard') {
       play('discard'); buzz(mine ? 25 : 0);
       const from = mine ? $(`[data-c="${e.card}"]`) || $('.hand') : seatEl(e.seat);
-      await fly(from, $('#pile .face') || $('#pile'), cardUrl(e.card), 420 * F);
-      upd({ pileTop: e.card, pileCount: g.pileCount + 1, pileWild: g.pileWild + (isWild(e.card) ? 1 : 0), counts: cnt(e.seat, -1), hand: drop([e.card]) }); render(); await sleep(mine ? 120 : 600);
+      await fly(from, pileSpot(e.card), cardUrl(e.card), 420 * F);
+      upd({ pileCards: [...g.pileCards, e.card], pileTop: e.card, pileCount: g.pileCount + 1, pileWild: g.pileWild + (isWild(e.card) ? 1 : 0), counts: cnt(e.seat, -1), hand: drop([e.card]) }); render(); await sleep(mine ? 120 : 600);
     } else if (e.t === 'meld' || e.t === 'take') {
       let counts = g.counts;
       if (e.t === 'take') {
-        play('take'); buzz(mine ? [30, 40, 60] : 30); const src = $('#pile .face');
+        play('take'); buzz(mine ? [30, 40, 60] : 30); const src = $('#pile .across') || $('#pile .up .face') || $('#pile .face');
         for (let i = 0; i < Math.min(3, e.num); i++) { fly(src, seatEl(e.seat), i ? backUrl() : g.pileTop >= 0 ? cardUrl(g.pileTop) : backUrl(), 520, null, i * 80); }
         await sleep(700);
-        counts = cnt(e.seat, e.num); st = { ...st, game: { ...g, pileCount: 0, pileTop: -1, pileWild: 0, counts } }; render(); await sleep(150);
+        counts = cnt(e.seat, e.num); st = { ...st, game: { ...g, pileCards: [], pileCount: 0, pileTop: -1, pileWild: 0, counts } }; render(); await sleep(150);
       }
       for (const op of e.ops || []) {
         const t = e.seat & 1, had = st.game.melds[t].some(x => x.id === op.id), tgt = $(`[data-mid="${t}:${op.id}"]`) || $(`[data-zone="${t}"] .melds`) || $(`[data-zone="${t}"]`);
@@ -187,7 +188,7 @@ function fly(from, to, url, dur, url2, delay = 0, corner) {
   const c = r => [r.left + r.width / 2 - W / 2, r.top + r.height / 2 - H / 2], [x0, y0] = c(A);
   let [x1, y1] = c(B); if (corner && B.width > 120) { x1 = B.left + 10; y1 = B.top; } else if (B.height > 90) y1 = B.bottom - H;
   const e = document.createElement('canvas'); setArt(e, url); e.className = 'flyer'; fx.appendChild(e);
-  const an = e.animate([{ transform: `translate(${x0}px,${y0}px) scale(.8)` }, { transform: `translate(${(x0 + x1) / 2}px,${(y0 + y1) / 2 - 18}px) scale(1.12)`, offset: .5 }, { transform: `translate(${x1}px,${y1}px) scale(1)` }], { duration: dur, delay, easing: 'ease-in-out', fill: 'both' });
+  const an = e.animate([{ transform: `translate(${x0}px,${y0}px) scale(.8)` }, { transform: `translate(${(x0 + x1) / 2}px,${(y0 + y1) / 2 - 18}px) scale(1.12)`, offset: .5 }, { transform: `translate(${x1}px,${y1}px) scale(1) rotate(${to.turn || 0}deg)` }], { duration: dur, delay, easing: 'ease-in-out', fill: 'both' });
   if (url2) setTimeout(() => setArt(e, url2), delay + dur / 2);
   return Promise.race([an.finished.catch(() => {}), sleep(dur + delay + 250)]).then(() => e.remove());
 }
@@ -211,6 +212,16 @@ function pileFace(g) {
   // only wilds in the pile: they lie on one another, each one under is shifted up and not sideways
   const bare = under == null, side = (c, i, n) => `<div class="side" style="top:${bare ? 17 - 9 * (n - i) : 12 + (i - (n - 1) / 2) * 14}px">${face(c)}</div>`;
   return `<div class="pilew ${bare ? 'bare' : ws.length ? 'has-side' : ''}">${lay.map((c, i) => side(c, i, lay.length)).join('')}${under != null ? `<div class="up">${face(under)}</div>` : ''}${topWild ? `<div class="side across">${face(g.pileTop)}</div>` : ''}</div>`;
+}
+// Where a thrown card will lie. The pile moves aside for wilds (and a wild lies across), so lay it out with the new card and measure.
+function pileSpot(card) {
+  const cur = $('#pile .pilew'), box = $('#pile'); if (!cur) return box;
+  const tmp = document.createElement('div'), g = st.game, wide = box.classList.contains('wide');
+  tmp.innerHTML = pileFace({ ...g, pileTop: card, pileCards: [...g.pileCards, card] });
+  const next = tmp.firstElementChild; cur.replaceWith(next); if (isWild(card)) box.classList.add('wide');
+  const rect = (next.querySelector('.across') || next.querySelector('.up') || next.querySelector('.side') || next).getBoundingClientRect();
+  next.replaceWith(cur); box.classList.toggle('wide', wide);
+  return { getBoundingClientRect: () => rect, turn: isWild(card) && next.querySelector('.across') ? 90 : 0 };
 }
 function meldHtml(m, t, cls = '', attr = '') {
   const n = m.cards.length, w = E.countWild(m.cards), can = n >= 7, k = can ? (m.type === 'seq' ? 'rise' : w ? 'dirty' : 'clean') : '';
@@ -285,7 +296,7 @@ function renderArrive() {
 }
 function renderLobby() {
   modal.innerHTML = '';
-  const url = location.origin + '/g/' + st.code, me = st.seat, myTeam = me < 0 ? 0 : me & 1;
+  const me = st.seat, myTeam = me < 0 ? 0 : me & 1;
   const old = $('#nm')?.value;
   app.innerHTML = `<div class="home"><h2>השולחן</h2>${me < 0 ? `<input id="nm" maxlength="14" placeholder="השם שלך" value="${esc(old ?? name)}">` : ''}
   <div class="seats">${st.seats.map((s, i) => `<div class="seat s${i} ${(i & 1) === myTeam ? 'us' : 'them'}">${s.bot ? `🤖 <span>${esc(s.name)}</span><button data-sit="${i}">לשבת כאן</button>` : `<b>${esc(s.name)}</b>${i === me ? '(אני)' : s.online ? 'מחובר/ת' : 'לא מחובר/ת'}`}</div>`).join('')}</div>
@@ -294,8 +305,40 @@ function renderLobby() {
   ${me >= 0 ? '<button id="start">להתחיל!</button>' : ''}<button class="ghost" id="rules">החוקים</button></div>`;
   $('#rules').onclick = showRules;
   app.querySelectorAll('[data-sit]').forEach(b => (b.onclick = () => { if (me < 0) { name = $('#nm').value.trim() || 'אורח'; store.set('name', name); } send({ t: 'sit', seat: +b.dataset.sit, name }); }));
-  $('#share').onclick = () => share(url); bindLevel();
+  $('#share').onclick = () => invite(st.code); bindLevel();
   if ($('#start')) $('#start').onclick = () => send({ t: 'start' });
+}
+// Playing over a hotspot: "localhost" is useless to a friend, so show this machine's address and a code to scan.
+const localPage = () => /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
+let inviteCode = null, inviteAt = 0;
+function invite(gameCode) {
+  if (!localPage()) return share(location.origin + '/g/' + gameCode);
+  inviteCode = gameCode; send({ t: 'lan' });
+}
+async function showInvite(urls) {
+  if (!inviteCode) return;
+  if (!urls) return share(location.origin + '/g/' + inviteCode); // a server that does not listen to other phones
+  // the address typed by hand, and the one this page was opened by, are good too
+  const typed = store.get('lanIp'), own = /^(localhost|127\.)/.test(location.hostname) ? null : location.origin;
+  const list = [...new Set([...urls, own, typed && `http://${typed}:${location.port || 80}`].filter(Boolean))];
+  let box = $('#invite'); if (!box) { box = document.createElement('div'); box.id = 'invite'; document.body.append(box); }
+  const bye = () => { box.remove(); inviteCode = null; };
+  const url = list[inviteAt = inviteAt < list.length ? inviteAt : 0], full = url && `${url}/g/${inviteCode}`;
+  box.innerHTML = `<div class="box"><h2>הזמנה לשולחן</h2>${full
+    ? `<div>1. מתחברים לנקודה החמה של הטלפון הזה<br>2. סורקים עם המצלמה</div><canvas></canvas><div class="url">${esc(full)}</div>`
+    : '<div>לא נמצאה כתובת. מדליקים נקודה חמה ולוחצים "לבדוק שוב".</div><div style="font-size:13px;margin:8px 0">או: בטלפון השני, בפרטי הרשת, כתוב "שער" (Gateway). אפשר להקליד אותו כאן:</div><input id="ip" inputmode="decimal" placeholder="192.168.43.1">'}
+    <div class="btns">${list.length > 1 ? '<button id="other" class="ghost">לא נפתח? כתובת אחרת</button>' : ''}<button id="again" class="ghost">לבדוק שוב</button><button id="bye">סגירה</button></div></div>`;
+  $('#bye').onclick = bye;
+  $('#again').onclick = () => { const ip = $('#ip')?.value.trim(); if (/^\d+(\.\d+){3}$/.test(ip || '')) store.set('lanIp', ip); send({ t: 'lan' }); };
+  if ($('#other')) $('#other').onclick = () => { inviteAt = (inviteAt + 1) % list.length; showInvite(urls); };
+  if (!full) return;
+  const cv = box.querySelector('canvas');
+  try {
+    const { qrcode } = await import('/qr.js'); const q = qrcode(0, 'M'); q.addData(full); q.make();
+    const n = q.getModuleCount(), S = 8, M = 4; cv.width = cv.height = (n + 2 * M) * S; const x = cv.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + M) * S, (r + M) * S, S, S);
+  } catch (e) { console.error(e); cv.remove(); }
 }
 async function share(url) { try { if (navigator.share) return await navigator.share({ title: 'קנסטה', text: 'בואו לשחק איתי קנסטה (לפי חוקי הבית של משפחת שטרן). נכנסים מהקישור:', url }); } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); } catch { toast(url); } }
@@ -418,7 +461,7 @@ function renderGame() {
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>${me >= 0 ? 'מה נשאר לאחרים ביד' : 'הקלפים שנשארו ביד'}</b>${[0, 1, 2, 3].filter(i => i !== me).map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>חפיסה ${g.stock}</span></div>
-  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק לכאן' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''} ${g.pileWild ? 'wide' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בקופה">${IC.eye}<span>הצצה</span></button>` : ''}
   <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${visLog(g.log).slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
@@ -623,7 +666,7 @@ function endModal() {
   const g = st.game;
   if (g.phase !== 'roundEnd' && g.phase !== 'gameOver') { review = false; if (seenEnd) { modal.innerHTML = ''; seenEnd = null; } return; }
   if (review) return;
-  const key = g.phase + g.round; if (seenEnd === key) { const b = $('#nx'); if (b) { b.innerHTML = nxLabel(); b.disabled = iAmReady(); } return; } seenEnd = key;
+  const key = g.phase + g.round; if (seenEnd === key) { const b = $('#nx'); if (b) { b.innerHTML = nxLabel(); b.disabled = iAmReady(); } const o = $('#outv'); if (o) o.innerHTML = outLine(); return; } seenEnd = key;
   const t = st.seat < 0 ? 0 : st.seat & 1, A = g.result.teams[t], B = g.result.teams[1 - t];
   const row = (l, f) => `<tr><td>${l}</td><td dir="ltr">${f(A)}</td><td dir="ltr">${f(B)}</td></tr>`;
   const over = g.phase === 'gameOver';
@@ -631,6 +674,7 @@ function endModal() {
   <table><tr><th></th><th>אנחנו</th><th>הם</th></tr>${row('קנסטה עולה', x => x.seq)}${row('קנסטה אדומה', x => x.clean)}${row('קנסטה שחורה', x => x.dirty)}${row('בונוס קנסטות', x => fmt(x.bonus))}${row('קלפים על השולחן', x => fmt(x.table))}${row('3 אדומים', x => `${x.red3pts} (${x.red3})`)}${row('יציאה', x => x.out)}${row('קלפים ביד', x => fmt(-x.hand))}
   <tr class="tot"><td>הסיבוב</td><td dir="ltr">${fmt(A.total)}</td><td dir="ltr">${fmt(B.total)}</td></tr><tr class="tot"><td>סך הכול</td><td dir="ltr">${fmt(g.scores[t])}</td><td dir="ltr">${fmt(g.scores[1 - t])}</td></tr></table>
   ${[A, B].map((x, i) => (x.canasta ? '' : `<div>${i ? 'להם' : 'לנו'} אין קנסטה, ולכן הכול נספר במינוס.</div>`)).join('')}
+  <div id="outv">${outLine()}</div>
   ${storyHtml(t)}
   <div style="font-size:13px;margin-top:6px">${g.result.hands.map((h, i) => (h.length ? `<div><b>${esc(N(i))}:</b> ${sorted(h).map(mini).join('')}</div>` : '')).join('')}</div>
   <div class="btns"><button id="rv" class="ghost">לראות את הלוח</button>${st.seat >= 0 ? '<button id="cs" class="ghost">המאמן</button>' : ''}${st.seat >= 0 ? `<button id="nx" ${iAmReady() ? 'disabled' : ''}>${nxLabel()}</button>` : ''}</div></div>`;
@@ -663,7 +707,7 @@ function showMenu() {
   <div class="btns"><button id="sh">קישור למשחק</button></div>
   <div class="btns"><button id="hm" class="ghost">מסך הבית</button></div></div>`;
   $('#cso').onchange = e => { coachLvl = e.target.value; store.set('coachLvl', coachLvl); send({ t: 'coach', off: coachLvl === 'off' }); if (coachLvl === 'off') coachNote = null; showMenu(); };
-  bindLevel(); close('#x'); if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => share(location.origin + '/g/' + st.code);
+  bindLevel(); close('#x'); if ($('#hb')) $('#hb').onclick = () => send({ t: 'habits' }); $('#sh').onclick = () => { modal.innerHTML = ''; invite(st.code); };
   modal.querySelectorAll('[data-opt]').forEach(b => (b.onclick = () => { setOpt(b.dataset.opt, !opt[b.dataset.opt]); if (opt.sound) play('turn'); showMenu(); }));
   $('#hm').onclick = () => { send({ t: 'leave' }); st = null; code = null; seenEnd = null; watching = false; pickSeat = null; history.replaceState(null, '', '/'); modal.innerHTML = ''; render(); };
 }
@@ -711,7 +755,7 @@ const COACH_LEVELS = {
   normal: { name: 'רגיל', about: 'הבדלים ברורים (בערך 80 נקודות לסיבוב ומעלה).', min: 80, z: 2 },
   chatty: { name: 'מפורט', about: 'מעיר הרבה: גם על הבדלים קטנים יותר (בערך 40 נקודות לסיבוב ומעלה).', min: 40, z: 1.500 },
 };
-const worth = (x, lvl = 'normal') => { const L = COACH_LEVELS[lvl === 'off' ? 'normal' : lvl] || COACH_LEVELS.normal; return !!(x && (x.why?.length || (x.after && x.verdict === 'worse')) && x.gain >= L.min && x.gain > L.z * x.se); };
+const worth = (x, lvl = 'normal') => { const L = COACH_LEVELS[lvl === 'off' ? 'normal' : lvl] || COACH_LEVELS.normal; if (x?.kind === 'out') return lvl === 'chatty' || (x.gain >= L.min && x.gain > L.z * x.se); return !!(x && (x.why?.length || (x.after && x.verdict === 'worse')) && x.gain >= L.min && x.gain > L.z * x.se); };
 const pct = p => Math.round(p * 100) + '%';
 function moveName(a) {
   if (!a) return '';
@@ -815,7 +859,24 @@ function withTip(x, code) {
 const tipLine = x => (x.tipK && TIPS[x.tipK] ? `<div class="tip">📌 פעם שלישית במשחק. כלל אצבע: ${TIPS[x.tipK]}</div>` : '');
 // The gain is the expected difference in this round's result; near the end of the game it is mostly about winning it.
 const ptsText = x => (Math.max(...(st.game?.scores || [0])) >= 8000 ? 'משפר את הסיכוי לנצח במשחק' : x.gain >= 600 ? 'בהרבה נקודות' : `בערך ${Math.round(x.gain / 10) * 10} נקודות בסיבוב הזה`);
+// Going out or playing on: always with the verdict and by how much, also when it is close.
+function outText(x) {
+  const w = x.why?.[0] || {}, close = x.gain < 30 || x.gain < 2 * x.se, n = Math.round(x.gain / 10) * 10;
+  const better = x.went === (x.verdict === 'best') ? 'לצאת' : 'להמשיך';
+  const head = close ? `${x.went ? 'יצאת' : 'נשארת'}, וזה כמעט אותו דבר: לדעתי ${better} היה טוב יותר רק בערך ${n} נקודות, בתוך טעות ההדמיות.`
+    : x.went ? (x.verdict === 'best' ? `טוב שיצאת: זה היה עדיף על להמשיך בערך ${n} נקודות.` : `לדעתי לא היה כדאי לצאת עדיין: להמשיך היה שווה בערך ${n} נקודות יותר.`)
+    : (x.verdict === 'best' ? `טוב שלא יצאת: להמשיך היה עדיף בערך ${n} נקודות.` : `היה כדאי לצאת: בערך ${n} נקודות יותר מלהמשיך.`);
+  const facts = [w.oppCan ? '' : 'להם עוד לא הייתה קנסטה', w.opp ? `ביד שלהם ${w.opp} קלפים` : '', w.mate > 1 ? `לשותף ${w.mate}` : w.mate === 1 ? 'לשותף קלף אחד' : ''].filter(Boolean).join(', ');
+  return `${head}${facts ? ` (${facts})` : ''}`;
+}
+function outLine() { // shown with the round's score: the coach's call on my last chance to go out
+  if (st.seat < 0 || coachLvl === 'off') return '';
+  const x = (st.coach || []).filter(x => x.kind === 'out' && x.seat === st.seat && worth(x, coachLvl)).sort((a, b) => a.turn - b.turn).at(-1);
+  if (x) return `<div class="km${x.verdict === 'best' ? ' good' : ''}"><b>🚪 המאמן על היציאה</b><p class="why">${outText(x)}</p></div>`;
+  return coachLvl === 'chatty' && st.game.result.out === st.seat ? '<div style="font-size:12px;opacity:.7">המאמן עוד בודק אם היה כדאי לצאת…</div>' : '';
+}
 function coachText(x) {
+  if (x.kind === 'out') return outText(x);
   if (x.kind === 'turn') return `בתור הזה: ${(x.why || []).map(w => whyText(w, x)).join(' ')} (${ptsText(x)})${tipLine(x)}`;
   const pts = ptsText(x);
   const fed = x.after && x.kind === 'discard' && x.verdict === 'worse' ? `ואכן, אחרי שזרקת ${small(x.mine.a.card)}, ${esc(N(x.after.who))} לקח את הקופה (${x.after.n} קלפים).` : '';
@@ -836,9 +897,11 @@ function showCoach() { // end of round: the key mistake and the best move per pl
   const list = (st.coach || []).filter(x => worth(x, coachLvl)), people = [...new Set(list.map(x => x.seat))];
   const part = s => {
     const one = xs => xs.filter((x, i) => xs.findIndex(y => y.turn === x.turn) === i); // the throw and the whole turn can both speak of one turn: keep the bigger
-    const mine = list.filter(x => x.seat === s), bad = one(mine.filter(x => x.verdict === 'worse').sort((a, b) => b.gain - a.gain)), good = mine.filter(x => x.verdict === 'best').sort((a, b) => b.gain - a.gain);
+    const outs = list.filter(x => x.seat === s && x.kind === 'out').sort((a, b) => a.turn - b.turn);
+    const mine = list.filter(x => x.seat === s && x.kind !== 'out'), bad = one(mine.filter(x => x.verdict === 'worse').sort((a, b) => b.gain - a.gain)), good = mine.filter(x => x.verdict === 'best').sort((a, b) => b.gain - a.gain);
     const key = bad[0], win = good[0], rest = bad.slice(1, 3);
     return `<h3 style="margin:10px 0 4px">${esc(N(s))}</h3>
+      ${outs.length ? `<div class="km"><b>🚪 יציאה</b>${outs.map(x => `<p class="why"><i>תור ${x.turn}:</i> ${outText(x)}</p>`).join('')}</div>` : ''}
       ${key ? `<div class="km"><b>💡 רגע המפתח</b> <i>(${when(key)})</i><p class="why">${coachText(key)}</p>${board(key.snap)}${key.snap?.usFull ? `<button class="ghost kbtn" data-kb="${key.id}">לראות את הלוח ברגע הזה</button>` : ''}</div>` : ''}
       ${win ? `<div class="km good"><b>👍 ההצלחה הגדולה</b> <i>(${when(win)})</i><p class="why">${coachText(win)}</p>${board(win.snap)}${win.snap?.usFull ? `<button class="ghost kbtn" data-kb="${win.id}">לראות את הלוח ברגע הזה</button>` : ''}</div>` : ''}
       ${rest.map(x => `<p class="why">💡 <i>${when(x)}:</i> ${coachText(x)}</p>`).join('')}`;

@@ -336,7 +336,7 @@ function sample(v) { // a full game state consistent with what this seat knows
   const stock = E.shuffle(cards.concat(reds));
   return { sim: true, scores: v.scores, round: v.round, starter: v.starter, turn: v.seat, stock, pile: v.pile.slice(), hands,
     melds: v.melds.slice(), red3: v.red3.map(x => x.slice()), known: v.known.map(x => x.slice()), discards: v.discards.map(x => x.slice()),
-    passed: v.passed.map(x => x.slice()), nextMeld: 5000, turns: v.turns, phase: v.phase, reshuffles: v.reshuffles, deck: v.deck, history: [], log: [], justDrawn: [], result: null, winner: null };
+    passed: v.passed.map(x => x.slice()), nextMeld: v.nextMeld ?? 5000, turns: v.turns, phase: v.phase, reshuffles: v.reshuffles, deck: v.deck, history: [], log: [], justDrawn: [], result: null, winner: null };
 }
 const clone = g => ({ ...g, stock: g.stock.slice(), pile: g.pile.slice(), hands: g.hands.map(x => x.slice()), melds: g.melds.slice(), red3: g.red3.map(x => x.slice()),
   known: g.known.map(x => x.slice()), discards: g.discards.map(x => x.slice()), passed: g.passed.map(x => x.slice()), history: [] });
@@ -599,8 +599,7 @@ function coachCands(v, a, P, p) {
   const ds = discardScores(v, P, p);
   for (const x of ds) { if (cands.length >= 6) break; const k = cardKey(x.card); if (!seen.has(k)) { seen.add(k); cands.push([{ type: 'discard', card: x.card }]); } }
   for (const x of ds) if ((isWild(x.card) || isBlack3(x.card)) && !seen.has(cardKey(x.card)) && v.pile.length >= 4) { seen.add(cardKey(x.card)); cands.push([{ type: 'discard', card: x.card }]); }
-  const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]); // they could have gone out
-  return { kind: 'discard', cands };
+  return { kind: 'discard', cands }; // going out or not is judged on its own (coachOut)
 }
 // Play every candidate (a list of actions) to the end of the round on the same random deals.
 function runCands(v, cands, budget, P, stopped, h = null) {
@@ -671,9 +670,45 @@ function closeOps(s, p) {
   }
   return null;
 }
+// Going out or playing on: judged from the start of the turn, whenever going out was possible.
+// Each way is played to the end of the round on the same deals; "playing on" is the best of a few reasonable turns
+// that keep the round alive. null when going out was not an option.
+export function coachOut(s, acts, a, budget = 4000, P = DEFAULTS, stopped = () => false) {
+  const laid = line => line.slice(0, -1).reduce((n, x) => n + x.ops.reduce((m, op) => m + op.cards.length, 0), 0);
+  const mine = [...acts, a], went = s.hand.length - laid(mine) === 1;
+  let go = went ? mine : null;
+  if (!go) {
+    const ops = goOutOps(s, P); if (!ops) return null;
+    const used = new Set(ops.flatMap(op => op.cards)), left = s.hand.filter(c => !used.has(c)); if (left.length !== 1) return null;
+    go = [...(ops.length ? [{ type: 'meld', ops }] : []), { type: 'discard', card: left[0] }];
+  }
+  const stays = [], seen = new Set();
+  const add = t => { if (!t || s.hand.length - laid(t) < 2) return; const k = JSON.stringify(t); if (!seen.has(k)) { seen.add(k); stays.push(t); } };
+  if (!went) add(mine);
+  for (const [mode, keep] of [['hold', went ? null : a.card], ['heur'], ['heur', went ? null : a.card]]) add(planTurn(s, mode, P, keep));
+  if (!stays.length) return null;
+  const lines = [go, ...stays], xs = lines.map(() => []), end = Date.now() + budget; let k = 0;
+  const diff = (i, par) => { let t = 0, q = 0, c = 0; for (let j = par; j < k; j += 2) { const d = xs[0][j] - xs[i][j]; t += d; q += d * d; c++; } const m = t / c; return { m, se: Math.sqrt(Math.max(1, q / c - m * m) / c) }; };
+  const bestStay = () => { let b = 1; for (let i = 2; i < lines.length; i++) if (diff(i, 0).m < diff(b, 0).m) b = i; return b; }; // even deals choose, odd deals measure
+  while (k < 1500 && (CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 100 && stopped()))) {
+    const base = sample(s);
+    for (let i = 0; i < lines.length; i++) {
+      try { xs[i].push(rolloutStats(clone(base), s.seat, lines[i], P).x); }
+      catch (e) { if (!e.rule) throw e; return null; }
+    }
+    k++;
+    if (!CFG.samples && k >= 200 && k % 50 === 0) { const d = diff(bestStay(), 1); if (Math.abs(d.m) > 4 * d.se + 80) break; }
+  }
+  if (k < 20) return null;
+  const d = diff(bestStay(), 1), p = prep(s), shouldGo = d.m > 0;
+  return { kind: 'out', went, verdict: went === shouldGo ? 'best' : 'worse', gain: Math.round(Math.abs(d.m)), se: Math.round(d.se), samples: k, pile: s.pile.length, next: (s.seat + 1) & 3,
+    why: [{ k: 'outCall', oppCan: p.oppCan, opp: s.counts[(s.seat + 1) & 3] + s.counts[(s.seat + 3) & 3], mate: s.counts[(s.seat + 2) & 3] }],
+    snap: snapOf(s, { thrown: null, better: null }) };
+}
 export function coachEval(v, a, budget = 900, P = DEFAULTS, stopped = () => false, extra = null) {
   const out = [], p = prep(v);
   const s = extra?.start, acts = extra?.acts || [];
+  if (a.type === 'discard' && s?.hand) { const o = coachOut(s, acts, a, Math.min(budget / 5, 6000), P, stopped); if (o) out.push(o); }
   const turnToo = a.type === 'discard' && s && s.hand && v.hand.length > 1;
   const c = extra?.turnOnly ? null : extra?.focus ? { kind: extra.kind, cands: extra.focus } : coachCands(v, a, P, p);
   if (c && c.cands.length >= 2) {
@@ -781,10 +816,6 @@ function coachWhy(v, p, o) {
   const R = [];
   if (o.kind === 'discard') {
     const bc = bad.a.type === 'discard' ? bad.a.card : null, gc = good.a.type === 'discard' ? good.a.card : null;
-    if (good.a.type === 'meld') { // going out was possible
-      const oppCan = E.hasCanasta(v.melds[1 - p.team]);
-      R.push({ w: 100, k: 'couldOut', oppCan, opp: v.counts[(v.seat + 1) & 3] + v.counts[(v.seat + 3) & 3] });
-    }
     if (bc != null && !isWild(bc) && !isThree(bc)) {
       const r = RANK[bc], need = 2 + E.countWild(v.pile), kn = v.known[next].filter(c => RANK[c] === r).length;
       const feeds = B.took - G.took;
@@ -840,7 +871,6 @@ export function coachPre(v, budget = 60000, P = DEFAULTS, stopped = () => false)
     if (v.hand.length < 2) return null;
     kind = 'discard'; const seen = new Set();
     for (const c of v.hand) { const k = cardKey(c); if (seen.has(k)) continue; seen.add(k); cands.push([{ type: 'discard', card: c }]); }
-    const out = goOutOps(v, P, p); if (out && out.length) cands.push([{ type: 'meld', ops: out }]);
   }
   const n = cands.length, xs = [], stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 })), cnt = new Array(n).fill(0);
   const bases = [], ph = [], cut = kind === 'discard' ? RACE.h : null; let alive = [...Array(n).keys()];

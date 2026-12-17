@@ -1,6 +1,6 @@
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
+import http from 'node:http'; import os from 'node:os'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads'; import { fileURLToPath } from 'node:url'; import { WebSocketServer } from 'ws';
-import * as E from './public/engine.js'; import { decide, coachPick, focusCands, moveIndex } from './bot.js';
+import * as E from './public/engine.js'; import { decide, coachPick, focusCands, moveIndex, goOutOps } from './bot.js';
 const DIR = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(DIR, 'public'), DATA = process.env.DATA || path.join(DIR, 'data');
 const PORT = +process.env.PORT || 8473, BUDGET = +process.env.BUDGET || 900, PACE = +(process.env.PACE ?? 1300), SAME = +(process.env.SAME ?? 2400); // SAME: between steps of one bot's turn
 fs.mkdirSync(DATA, { recursive: true });
@@ -11,6 +11,18 @@ let saveT = null;
 const write = () => { fs.writeFileSync(FILE + '.tmp', JSON.stringify(rooms, (k, v) => (k[0] === '_' || k === 'tstart' || k === 'fed' ? undefined : v))); fs.renameSync(FILE + '.tmp', FILE); };
 const save = () => { saveT ??= setTimeout(() => { saveT = null; write(); }, 400); };
 
+// ---- playing without internet (hotspot): the addresses the other phones can open ----
+const HOST = process.env.HOST || '127.0.0.1';
+const isPrivate = a => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a);
+const reached = new Set(); // addresses of this machine that other phones already used (for when the system hides them)
+function lanUrls() {
+  if (HOST !== '0.0.0.0' && HOST !== '::') return isPrivate(HOST) ? [`http://${HOST}:${PORT}`] : null; // not listening for other phones
+  let nets = {}; try { nets = os.networkInterfaces(); } catch {}
+  const rank = n => (/^(ap|swlan|softap)/.test(n) ? 0 : /^(wlan|wl|en|eth)/.test(n) ? 1 : 2);
+  const found = Object.entries(nets).filter(([n]) => !/^(lo|rmnet|v4-|ccmni|tun|dummy|pdp|clat|docker|br-|veth)/.test(n)).sort((a, b) => rank(a[0]) - rank(b[0]))
+    .flatMap(([, xs]) => (xs || []).filter(x => x.family === 'IPv4' && !x.internal && isPrivate(x.address)).map(x => x.address));
+  return [...new Set([...found, ...reached])].map(a => `http://${a}:${PORT}`);
+}
 // ---- bots ----
 let worker, wid = 0; const jobs = new Map();
 function spawn() {
@@ -39,7 +51,8 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
     const x = { id: id * 2 + i, seat, turn, round, ...r };
     if (x.kind === 'discard') x.after = room.fed?.[round + ':' + turn];
     // the throw and the whole turn are one moment: one note, the bigger verdict, the lessons of both (each lesson once)
-    const same = room.coach.find(e => e.seat === seat && e.round === round && e.turn === turn && (e.kind === 'draw') === (x.kind === 'draw')); // one note per decision
+    const decision = k => (k === 'draw' || k === 'out' ? k : 'throw');
+    const same = room.coach.find(e => e.seat === seat && e.round === round && e.turn === turn && decision(e.kind) === decision(x.kind)); // one note per decision
     if (same) {
       if (x.verdict !== same.verdict) { if (x.gain > same.gain) Object.assign(same, { ...x, id: same.id }); return; } // a good throw in a bad turn: the bigger one speaks
       const big = x.gain > same.gain, why = lessons([...(big ? x.why : same.why), ...(big ? same.why : x.why)]), after = same.after || x.after;
@@ -56,7 +69,7 @@ function queueJob(job, urgent = false) {
   cjobs.set(job.id, job);
   if (urgent) { cqueue.unshift(job); return nextCoach(); } // short and needed now: goes first without dropping anything
   if (running) stopCoach(running.id);
-  for (const q of cqueue.splice(0)) { cjobs.delete(q.id); q.done(null); } // an older job that never started is dropped
+  for (const q of cqueue.splice(0)) if (q.keep) cqueue.push(q); else { cjobs.delete(q.id); q.done(null); } // an older job that never started is dropped, unless it judges going out
   cqueue.push(job); nextCoach();
 }
 // After the move: studies what could not be prepared (the whole turn with what was laid down).
@@ -65,7 +78,8 @@ function coachMove(room, seat, v, a, extra, quick = null) {
   const id = ++cid, round = room.game.round, turn = room.game.turns, deal = room.game.deal;
   // quick: the first verdict, kept if the longer study ends with nothing to say about the throw
   const keep = rs => (quick && !(rs || []).some(r => r.kind === 'discard') ? [...(rs || []), quick] : rs);
-  queueJob({ id, room, seat, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, keep(rs), deal) });
+  const mayOut = a.type === 'discard' && extra?.start && (v.hand.length === 1 || !!safe(() => goOutOps(extra.start)));
+  queueJob({ id, room, seat, keep: mayOut, msg: { id, v, a, budget: COACH, extra }, done: rs => addCoach(room, seat, round, turn, id, keep(rs), deal) });
 }
 // While a person is on turn: study every choice they could make, so the verdict is ready the moment they choose.
 const preKey = (g, s) => `${g.round}:${g.turns}:${g.phase}:${g.pile.length}:${g.hands[s].slice().sort((x, y) => x - y).join(',')}`;
@@ -237,6 +251,7 @@ const clean = s => String(s || '').replace(/[<>&"]/g, '').trim().slice(0, 14) ||
 function handle(c, m) {
   if (m.t === 'hello') { c.pid = String(m.pid || '').slice(0, 40); c.name = clean(m.name); if (!c.pid) return;
     if (m.code) { const r = rooms[String(m.code).toLowerCase()]; if (!r) return send(c, { t: 'err', m: 'המשחק לא נמצא', gone: true }); c.room = r; push(r); runBots(r); } return; }
+  if (m.t === 'lan') return send(c, { t: 'lan', urls: c.local ? lanUrls() : null });
   if (!c.pid) return;
   if (m.t === 'create') {
     if (Object.keys(rooms).length > 500) return send(c, { t: 'err', m: 'יותר מדי משחקים פתוחים' });
@@ -293,7 +308,7 @@ function handle(c, m) {
       if (seat < 0 || !g) return;
       const before = m.a && (m.a.type === 'discard' || m.a.type === 'draw' || m.a.type === 'take') ? JSON.parse(JSON.stringify(E.view(g, seat))) : null;
       const tk = g.round + ':' + g.turns + ':' + seat; // this player's turn, to judge it as a whole at the throw
-      if (g.phase === 'play' && room.tstart?.key !== tk) room.tstart = { key: tk, v: JSON.parse(JSON.stringify(E.view(g, seat))), acts: [] };
+      if (g.phase === 'play' && room.tstart?.key !== tk) room.tstart = { key: tk, v: JSON.parse(JSON.stringify({ ...E.view(g, seat), nextMeld: g.nextMeld })), acts: [] };
       const pileBefore = g.pile.length, turnBefore = g.turns, keyBefore = preKey(g, seat);
       try {
         E.act(g, seat, m.a || {});
@@ -303,7 +318,7 @@ function handle(c, m) {
         if ((m.a?.type === 'draw' || m.a?.type === 'take') && g.phase === 'play') room._snap = { key: tk, g: JSON.parse(JSON.stringify({ ...g, log: undefined })), melded: false };
         else if (m.a?.type === 'meld' && room._snap?.key === tk) room._snap.melded = true;
         else if (m.a?.type === 'discard') room._snap = null;
-        if ((m.a?.type === 'draw' || m.a?.type === 'take') && g.phase === 'play') room.tstart = { key: tk, v: JSON.parse(JSON.stringify(E.view(g, seat))), acts: [] };
+        if ((m.a?.type === 'draw' || m.a?.type === 'take') && g.phase === 'play') room.tstart = { key: tk, v: JSON.parse(JSON.stringify({ ...E.view(g, seat), nextMeld: g.nextMeld })), acts: [] };
         if (before) coachChoice(room, seat, keyBefore, before, m.a, m.a.type === 'discard' && room.tstart?.key === tk ? { start: room.tstart.v, acts: room.tstart.acts } : null);
       } catch (e) { if (!e.rule) { console.error(e); return; } return send(c, { t: 'err', m: e.message }); }
       break;
@@ -322,8 +337,12 @@ const server = http.createServer((q, s) => {
   fs.readFile(f, (e, d) => { if (e) { s.writeHead(404); return s.end('not found'); } s.writeHead(200, { 'content-type': (TYPES[path.extname(f)] || 'application/octet-stream') + '; charset=utf-8', 'cache-control': 'no-cache' }); s.end(d); });
 });
 const wss = new WebSocketServer({ server, maxPayload: 16384 });
-wss.on('connection', ws => {
-  const c = { ws, pid: null, room: null }; clients.add(c); ws.alive = true;
+wss.on('connection', (ws, q) => {
+  // local: opened by a private address and not through a proxy. Only such a page is told this machine's addresses.
+  const host = String(q.headers.host || '').replace(/:\d+$/, ''), here = String(q.socket.localAddress || '').replace(/^::ffff:/, '');
+  const local = !q.headers['x-forwarded-for'] && (host === 'localhost' || host === '127.0.0.1' || isPrivate(host));
+  if (local && isPrivate(here)) reached.add(here);
+  const c = { ws, pid: null, room: null, local }; clients.add(c); ws.alive = true;
   ws.on('pong', () => (ws.alive = true));
   ws.on('message', d => { let m; try { m = JSON.parse(d); } catch { return; } if (m?.t === 'ping') return send(c, { t: 'pong' }); try { handle(c, m); } catch (e) { console.error(e); } });
   ws.on('close', () => { clients.delete(c); if (c.room) { ready(c.room); push(c.room); runBots(c.room); } });
@@ -331,4 +350,4 @@ wss.on('connection', ws => {
 });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { try { write(); } catch {} process.exit(0); });
 setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 25000);
-server.listen(PORT, process.env.HOST || '127.0.0.1', () => { console.log('canasta on', PORT); for (const r of Object.values(rooms)) runBots(r); });
+server.listen(PORT, HOST, () => { console.log('canasta on', PORT); for (const r of Object.values(rooms)) runBots(r); });

@@ -174,8 +174,8 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .pk .last{display:inline-flex;flex-direction:column;align-items:center;margin:2px;vertical-align:top}.pk .last .mc{margin:0;border-radius:5px;animation:fromp 1.1s ease-in-out infinite}.pk .last i{font-style:normal;font-size:11px;font-weight:700;color:#b97a10;line-height:1.3}
 /* the pile takes only the room it needs, so the peek button sits close to it and the history gets the rest; wider when wilds peek out */
 /* peek stands between the deck and the pile, so it never moves when wilds widen the pile */
-/* one outline for the pile, whatever lies in it or is written under it; its card stands at the left edge, right by the peek button */
-.mid{gap:3px}.mid .log{margin-inline-start:0}#pile{width:88px;padding:3px 0;overflow:visible}#pile .pilew{margin:0 auto 0 4px}#pile .pilew.bare{margin-left:11px}#pile>span:last-child{text-align:left;padding-left:4px}
+/* the pile has a fixed slot, so the peek button after it never moves; inside the slot the frame is wide only when wilds peek out */
+.mid{gap:3px}.mid .log{margin-inline-start:0}.pslot{width:88px;flex:none}#pile{width:56px;padding:3px 0;overflow:visible}#pile.wide{width:88px}#pile .pilew{margin:0 auto 0 6px}#pile .pilew.bare{margin-left:11px}#pile.wide>span:last-child{text-align:left;padding-left:6px}.mid #peek{margin-left:5px}
 /* the invitation with a code to scan (offline play) */
 #invite{position:fixed;inset:0;z-index:70;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px}
 #invite .box{text-align:center;zoom:var(--z,1)}#invite canvas{width:min(240px,100%);height:auto;image-rendering:pixelated;background:#fff}

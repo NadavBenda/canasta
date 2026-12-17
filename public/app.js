@@ -24,6 +24,7 @@ function connect() {
     if (m.t === 'log' && logWanted) { logWanted = false; drawLog(m.log); }
     if (m.t === 'habits') showHabits(m);
     if (m.t === 'lan') showInvite(m.urls);
+    if (m.t === 'mine' && !st) openMine(m);
     if (m.t === 'state') { if (ver && m.ver && m.ver !== ver) return location.reload(); ver = m.ver; queue.push(m); pump(); } };
 }
 const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
@@ -41,7 +42,8 @@ async function pump() {
 }
 function settle(m) { // put the real state on screen
   st = m; sent = false;
-  if (m.seat >= 0) store.set('last', m.code);
+  picking = null;
+  if (m.seat >= 0) { store.set('last', m.code); if (hidden().includes(m.code)) store.set('hidden', JSON.stringify(hidden().filter(c => c !== m.code))); }
   if (code !== m.code) { code = m.code; history.replaceState(null, '', '/g/' + code); lock(); }
   const g = m.game;
   if (g) {
@@ -262,7 +264,7 @@ let watching = false, pickSeat = null;
 const isGuest = n => !n || n === 'אורח';
 const needsName = () => st && (st.seat < 0 ? !watching : isGuest(st.seats[st.seat].name));
 function render() { app.classList.remove('reviewing');
-  if (!st) return renderHome();
+  if (!st) return picking ? renderPicker() : renderHome();
   if (needsName()) return renderArrive();
   if (!st.game) return renderLobby();
   renderGame();
@@ -271,9 +273,38 @@ function renderHome() {
   modal.innerHTML = '';
   app.innerHTML = `<div class="home"><div class="brand"><img src="/logo-cards.svg" alt="" class="logo"><div><h1>קנסטה</h1><div class="by">לפי חוקי הבית של משפחת שטרן</div></div></div><input id="nm" maxlength="14" placeholder="השם שלך" value="${esc(isGuest(name) ? '' : name)}"><button id="new">משחק חדש</button>${store.get('last') ? '<button class="sec" id="lastg">לחזור למשחק האחרון</button>' : ''}<div class="row2"><button class="ghost" id="rules">חוקי המשחק</button><button class="ghost" id="tut">סיור באפליקציה</button></div>${online ? '' : '<div>מתחבר…</div>'}<div class="credit"><img src="/us.jpg" alt="נדב וניצן בנפאל"><div><span>פותח ע״י נדב וניצן</span><small>נפאל 2026</small></div></div></div>`;
   $('#tut').onclick = () => showTutorial(0, true);
-  if ($('#lastg')) $('#lastg').onclick = () => { code = store.get('last'); send({ t: 'hello', pid, name, code }); };
+  if ($('#lastg')) $('#lastg').onclick = () => send({ t: 'mine' }); // with several games open, the person chooses
   $('#new').onclick = () => { if (isGuest($('#nm').value.trim())) { $('#nm').focus(); return toast('קודם כותבים שם'); } name = $('#nm').value.trim(); store.set('name', name); send({ t: 'create', name }); };
   $('#rules').onclick = showRules;
+}
+// ---- "back to the last game": straight in with one open game, a list with several ----
+let picking = null;
+const hidden = () => { try { return JSON.parse(store.get('hidden') || '[]'); } catch { return []; } };
+function openGame(c) { picking = null; send({ t: 'hello', pid, name, code: c }); } // the address follows once the table arrives
+function openMine(m) {
+  if (m.games.length < 2) return openGame(m.games[0]?.code || store.get('last'));
+  picking = m; renderPicker();
+}
+function ago(t) {
+  const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), at = d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+  return days <= 0 ? `היום, ${at}` : days === 1 ? `אתמול, ${at}` : days < 14 ? `לפני ${days} ימים` : days < 21 ? 'לפני שבועיים' : `לפני ${Math.floor(days / 7)} שבועות`;
+}
+// Who played with whom against whom; computer players are one "computer".
+const who = n => (n ? esc(n) : 'המחשב');
+const vs = x => `עם ${who(x.partner)} נגד ${x.opp.length ? (x.opp.length === 2 ? x.opp.map(who).join(' ו') : `${who(x.opp[0])} והמחשב`) : 'המחשב'}`;
+const tallyHtml = list => (list.length ? `<div class="tally"><b>המאזן שלי</b>${list.map(x => `<div><span>${vs(x)}</span><span>${x.wins === 1 ? 'ניצחון אחד' : `${x.wins} ניצחונות`} · ${x.losses === 1 ? 'הפסד אחד' : `${x.losses} הפסדים`}</span></div>`).join('')}</div>` : '');
+function renderPicker() {
+  modal.innerHTML = '';
+  const off = hidden(), shown = picking.games.filter(x => !off.includes(x.code)), n = picking.games.length - shown.length;
+  app.innerHTML = `<div class="home"><h2>המשחקים הפתוחים</h2>${shown.map((x, i) => `<div class="game ${i ? '' : 'first'}" data-go="${x.code}" role="button" tabindex="0">
+    <div><b>${vs(x)}</b><button class="hide" data-hide="${x.code}" aria-label="להסתיר">✕</button></div>
+    <div><span><b class="us-c">אנחנו <bdi>${fmt(x.us)}</bdi></b> · <b class="them-c">הם <bdi>${fmt(x.them)}</bdi></b></span><span>סיבוב ${x.round}${x.myTurn ? ' · התור שלך' : ''}</span></div>
+    <small>שוחק ${ago(x.last)}</small></div>`).join('') || '<div>כל המשחקים מוסתרים.</div>'}
+    ${n ? `<button class="ghost" id="unhide">להציג מוסתרים (${n})</button>` : ''}${tallyHtml(picking.tally)}<button class="ghost" id="homeb">חזרה</button></div>`;
+  app.querySelectorAll('[data-go]').forEach(e => (e.onclick = () => openGame(e.dataset.go)));
+  app.querySelectorAll('[data-hide]').forEach(b => (b.onclick = ev => { ev.stopPropagation(); store.set('hidden', JSON.stringify([...hidden(), b.dataset.hide].slice(-50))); renderPicker(); }));
+  if ($('#unhide')) $('#unhide').onclick = () => { store.set('hidden', '[]'); renderPicker(); };
+  $('#homeb').onclick = () => { picking = null; render(); };
 }
 // First screen after opening a link: who is here, what is your name, where do you sit.
 function renderArrive() {
@@ -461,8 +492,8 @@ function renderGame() {
   <div class="players">${chip((base + 1) & 3)}${chip((base + 2) & 3)}${chip((base + 3) & 3)}</div>
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>${me >= 0 ? 'מה נשאר לאחרים ביד' : 'הקלפים שנשארו ביד'}</b>${[0, 1, 2, 3].filter(i => i !== me).map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>חפיסה ${g.stock}</span></div>
-  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''} ${g.pileWild ? 'wide' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בקופה">${IC.eye}<span>הצצה</span></button>` : ''}
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''} ${g.pileWild ? 'wide' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
   <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${visLog(g.log).slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
   ${staged.length ? `<div class="staged">${staged.map((s, i) => `<div class="sg ${s.pile ? 'pl-g' : ''}" data-st="${i}">${groupCards(s).map((c, k) => `<span data-sc="${c}" ${s.pile && !k ? 'class="fromp" title="הקלף העליון בקופה"' : ''}>${small(c)}</span>`).join('')}${s.pile && !E.classify(groupCards(s)) ? '?' : ''}</div>`).join('')}<b class="tot">${opened ? total + ' נק׳' : full ? 'עולה ✓' : `${total}/${min}${total < min ? ` (חסר ${min - total})` : ' ✓'}`}</b>${pileSt || playP ? `<button id="open" ${ready ? '' : 'disabled'}>${pileSt ? 'לקחת ולרדת' : opened ? 'להוריד הכול' : 'לרדת'}</button>` : ''}<button id="unst" class="ghost">✕</button></div>` : ''}
@@ -693,7 +724,7 @@ function showHabits(m) {
     ['נקודות ביד כשהם יצאו, בממוצע', x => (x.oppOut ? Math.round(x.handPts / x.oppOut) : '—'), 'פחות מ-60'],
     ['לקיחות קופה לסיבוב', x => per(x.takes, x.n), '0.5 ומעלה'],
   ];
-  modal.innerHTML = `<div class="box"><h2>ההרגלים שלי</h2>${m.all.n ? `<table class="hab"><tr><th></th><th>הכול (${m.all.n})</th><th>אחרונים (${m.recent.n})</th><th>יעד</th></tr>${R.map(([t, f, goal]) => `<tr><td>${t}</td><td>${f(m.all)}</td><td>${f(m.recent)}</td><td>${goal}</td></tr>`).join('')}</table><div style="font-size:12px;opacity:.8;margin-top:6px">מכל הסיבובים השמורים שבהם שיחקת. "אחרונים" הם 15 הסיבובים האחרונים, כדי לראות אם ההרגל משתפר.</div>` : '<div>עוד אין סיבובים שמורים שלך.</div>'}<div class="btns"><button id="x">סגירה</button></div></div>`;
+  modal.innerHTML = `<div class="box"><h2>ההרגלים שלי</h2>${m.all.n ? `<table class="hab"><tr><th></th><th>הכול (${m.all.n})</th><th>אחרונים (${m.recent.n})</th><th>יעד</th></tr>${R.map(([t, f, goal]) => `<tr><td>${t}</td><td>${f(m.all)}</td><td>${f(m.recent)}</td><td>${goal}</td></tr>`).join('')}</table><div style="font-size:12px;opacity:.8;margin-top:6px">מכל הסיבובים השמורים שבהם שיחקת. "אחרונים" הם 15 הסיבובים האחרונים, כדי לראות אם ההרגל משתפר.</div>` : '<div>עוד אין סיבובים שמורים שלך.</div>'}${tallyHtml(m.tally || [])}<div class="btns"><button id="x">סגירה</button></div></div>`;
   close('#x');
 }
 function showMenu() {

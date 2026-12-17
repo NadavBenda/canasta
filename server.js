@@ -208,6 +208,30 @@ function ready(room, seat) {
   room.ready = null;
   if (g.phase === 'roundEnd') E.startRound(g); else { room.game = E.newGame(); room.th = []; room.thRound = 1; room.tips = {}; }
 }
+// ---- the games a person still has open, and their record with each line-up ----
+function lineups(pid) { // wins and losses of finished games, by partner and opponents (all computer players count as one)
+  const tag = pidTag(pid), mine = new Set(), seen = new Set(), by = new Map(), games = [];
+  let lines = []; try { lines = fs.readFileSync(path.join(DATA, 'archive.jsonl'), 'utf8').split('\n'); } catch {}
+  for (const l of lines) {
+    let r; try { r = JSON.parse(l); } catch { continue; }
+    const i = r.who?.indexOf(tag) ?? -1; if (i >= 0 && r.seats[i]) mine.add(r.seats[i]); // the same person from another address has another id, but the same name
+    const [a, b] = r.scores || [], k = r.code + ':' + r.round + ':' + r.scores; if (seen.has(k)) continue; seen.add(k);
+    if ((a >= E.RULES.target || b >= E.RULES.target) && a !== b) games.push(r);
+  }
+  for (const r of games) {
+    let i = r.who?.indexOf(tag) ?? -1; if (i < 0) i = r.seats.findIndex(n => n && mine.has(n)); if (i < 0) continue;
+    const partner = r.seats[(i + 2) & 3], opp = [r.seats[(i + 1) & 3], r.seats[(i + 3) & 3]].filter(Boolean).sort();
+    const key = JSON.stringify([partner, opp]), x = by.get(key) || { partner, opp, wins: 0, losses: 0 };
+    r.scores[i & 1] > r.scores[1 - (i & 1)] ? x.wins++ : x.losses++; by.delete(key); by.set(key, x); // the latest played comes last
+  }
+  return [...by.values()].reverse().slice(0, 6);
+}
+function openGames(pid) {
+  return Object.values(rooms).filter(r => r.game && r.game.phase !== 'gameOver' && seatOf(r, pid) >= 0).sort((a, b) => b.last - a.last).slice(0, 20).map(r => {
+    const i = seatOf(r, pid), g = r.game, name = k => (r.seats[k].pid ? r.seats[k].name : BOTS[k]);
+    return { code: r.code, partner: name((i + 2) & 3), opp: [name((i + 1) & 3), name((i + 3) & 3)], us: g.scores[i & 1], them: g.scores[1 - (i & 1)], round: g.round, last: r.last, myTurn: g.turn === i && g.phase !== 'roundEnd' };
+  });
+}
 // ---- habits: a few numbers per person over every saved round, with the trend of the latest ones ----
 const pidTag = pid => crypto.createHash('sha256').update('canasta:' + pid).digest('hex').slice(0, 12); // the archive never holds the id itself
 function roundHabits(rec, seat) {
@@ -232,7 +256,7 @@ function habits(room, seat) {
     rows.push({ level: r.level, ...roundHabits(r, i) });
   }
   const sum = rs => { const t = { n: rs.length, b3: 0, b3big: 0, fed: 0, fedCards: 0, takes: 0, oppOut: 0, caught: 0, handPts: 0 }; for (const x of rs) for (const f in x) if (f !== 'level') t[f] += x[f]; return t; };
-  return { t: 'habits', all: sum(rows), recent: sum(rows.slice(-15)) };
+  return { t: 'habits', all: sum(rows), recent: sum(rows.slice(-15)), tally: lineups(me.pid) };
 }
 const send = (c, m) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); };
 // Keep every finished round (moves + result) so we can later study how the game went.
@@ -253,6 +277,7 @@ function handle(c, m) {
     if (m.code) { const r = rooms[String(m.code).toLowerCase()]; if (!r) return send(c, { t: 'err', m: 'המשחק לא נמצא', gone: true }); c.room = r; push(r); runBots(r); } return; }
   if (m.t === 'lan') return send(c, { t: 'lan', urls: c.local ? lanUrls() : null });
   if (!c.pid) return;
+  if (m.t === 'mine') return send(c, { t: 'mine', games: openGames(c.pid), tally: lineups(c.pid) });
   if (m.t === 'create') {
     if (Object.keys(rooms).length > 500) return send(c, { t: 'err', m: 'יותר מדי משחקים פתוחים' });
     const r = { code: code(), seats: [{}, {}, {}, {}], game: null, last: Date.now(), helpers: false }; // new tables: no peeking at the pile or the history

@@ -169,8 +169,14 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .stack.chosen .pilew .up::after{content:"";position:absolute;inset:0;border-radius:4px;background:repeating-linear-gradient(135deg,#14532dcc 0 5px,#14532d55 5px 10px)}
 .pk .last{display:inline-flex;flex-direction:column;align-items:center;margin:2px;vertical-align:top}.pk .last .mc{margin:0;border-radius:5px;animation:fromp 1.1s ease-in-out infinite}.pk .last i{font-style:normal;font-size:11px;font-weight:700;color:#b97a10;line-height:1.3}
 /* the pile takes only the room it needs, so the peek button sits close to it and the history gets the rest; wider when wilds peek out */
-#stock{margin-right:0}#pile{width:64px}#pile.wide{width:92px}.mid{gap:3px}.mid .log{margin-inline-start:0}
+/* peek stands between the deck and the pile, so it never moves when wilds widen the pile */
+#stock{margin-right:0}#stock+#pile{margin-left:6px}#pile{width:64px}#pile.wide{width:92px}.mid{gap:3px}.mid .log{margin-inline-start:0}
 /* the invitation with a code to scan (offline play) */
 #invite{position:fixed;inset:0;z-index:70;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px}
 #invite .box{text-align:center;zoom:var(--z,1)}#invite canvas{width:min(240px,100%);height:auto;image-rendering:pixelated;background:#fff}
 #invite .url{direction:ltr;user-select:all;font-weight:700;word-break:break-all;margin:6px 0}#invite input{font:inherit;direction:ltr;padding:8px;width:100%;box-sizing:border-box}
+/* open games and the record per line-up */
+.game{background:#0003;border-radius:12px;padding:10px 12px;cursor:pointer}.game.first{background:#41d17e33;box-shadow:0 0 0 2px #41d17e}
+.game>div{display:flex;justify-content:space-between;align-items:center;gap:8px}.game small{display:block;opacity:.75;margin-top:3px}
+.game .hide{min-height:30px;width:30px;padding:0;background:none;border:0;box-shadow:none;color:inherit;opacity:.6;flex:none}
+.tally{font-size:12.5px;text-align:center}.tally div{display:flex;justify-content:space-between;gap:8px;margin-top:4px;text-align:start;opacity:.9}

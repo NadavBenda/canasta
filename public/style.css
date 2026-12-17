@@ -177,6 +177,6 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 #invite .url{direction:ltr;user-select:all;font-weight:700;word-break:break-all;margin:6px 0}#invite input{font:inherit;direction:ltr;padding:8px;width:100%;box-sizing:border-box}
 /* open games and the record per line-up */
 .game{background:#0003;border-radius:12px;padding:10px 12px;cursor:pointer}.game.first{background:#41d17e33;box-shadow:0 0 0 2px #41d17e}
-.game>div{display:flex;justify-content:space-between;align-items:center;gap:8px}.game small{display:block;opacity:.75;margin-top:3px}
+.game>div{display:flex;justify-content:space-between;align-items:center;gap:8px}.game>div+div{flex-wrap:wrap}.game span{white-space:nowrap}.game small{display:block;opacity:.75;margin-top:3px}
 .game .hide{min-height:30px;width:30px;padding:0;background:none;border:0;box-shadow:none;color:inherit;opacity:.6;flex:none}
 .tally{font-size:12.5px;text-align:center}.tally div{display:flex;justify-content:space-between;gap:8px;margin-top:4px;text-align:start;opacity:.9}

@@ -89,7 +89,6 @@ button.seat{color:#fff;background:#0003;font-weight:400}button.seat.picked{backg
 .status .mini{min-height:0;height:16px;padding:0 8px;font-size:12px;margin-inline-start:6px;vertical-align:middle}
 .stack b{font-weight:inherit}.stack b.big{color:#ff6b6b;font-weight:700}
 .pl.warn{border-color:#ff5a5a;background:#ff5a5a33}.pl.warn.turn{border-color:#fff}
-.story{font-size:13px;margin:8px 0 2px;padding:6px 8px;border-radius:8px;background:#0001;line-height:1.5}.story b{display:block;margin-bottom:2px}
 /* a phone on its side leaves no room for the table */
 #turnPhone{display:none}
 @media (orientation:landscape) and (max-height:480px){#turnPhone{display:flex;position:fixed;inset:0;z-index:99;background:#14532d;color:#fff;align-items:center;justify-content:center;font-size:22px;text-align:center;padding:20px}}
@@ -146,12 +145,17 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 /* end of the game */
 .party{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 45%,#0000 0,#000a 75%);animation:pfade .4s ease-out}
 .party canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+/* a win: rays turning behind the banner, which glows and whose trophy jumps */
+.party{overflow:hidden}.party .rays{position:absolute;left:50%;top:50%;width:220vmax;height:220vmax;margin:-110vmax 0 0 -110vmax;background:repeating-conic-gradient(#f2c14e33 0 9deg,#0000 9deg 24deg);mask:radial-gradient(circle,#000 0 12%,#0000 48%);-webkit-mask:radial-gradient(circle,#000 0 12%,#0000 48%);animation:pspin 14s linear infinite,pfade 1.2s}
+.party.won h1{animation:pbeat .8s ease-in-out 1.1s infinite}
+@keyframes pspin{to{transform:rotate(1turn)}}
+@keyframes pbeat{50%{transform:scale(1.12)}}
 .party .pbox{position:relative;text-align:center;padding:26px 30px;border-radius:22px;color:#fff;animation:ppop .7s cubic-bezier(.2,1.6,.4,1) both;zoom:var(--z,1);max-width:86vw}
 .party.won .pbox{background:linear-gradient(160deg,#f7d774,#e0a526 55%,#b97a10);color:#3b2600;box-shadow:0 0 0 4px #fff6,0 0 60px #f2c14eaa,0 12px 40px #0008}
 .party.lost .pbox{background:linear-gradient(160deg,#4a5a86,#2c3863);box-shadow:0 0 0 4px #fff3,0 12px 40px #0009}
 .party .big{font-size:72px;line-height:1;animation:pbounce 1.4s ease-in-out .7s infinite}.party.lost .big{animation:psway 2.4s ease-in-out .7s infinite}
 .party h1{margin:10px 0 6px;font-size:34px}.party .sc{font-size:22px;font-weight:700;direction:rtl}.party .sub{margin-top:8px;font-size:15px;opacity:.85}
-.party.out{transition:background 1s,opacity 1s 1.5s;background:#0000;opacity:0;pointer-events:none}.party.out .pbox{transition:transform .5s,opacity .5s;transform:scale(.6);opacity:0}
+.party.out .rays{opacity:0;animation:none;transition:opacity 1s}.party.out{transition:background 1s,opacity 1s 1.5s;background:#0000;opacity:0;pointer-events:none}.party.out .pbox{transition:transform .5s,opacity .5s;transform:scale(.6);opacity:0}
 @keyframes ppop{0%{transform:scale(.2) rotate(-8deg);opacity:0}100%{transform:none;opacity:1}}
 @keyframes pfade{from{opacity:0}}
 @keyframes pbounce{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-12px) rotate(-6deg)}60%{transform:translateY(0) rotate(6deg)}}
@@ -170,7 +174,8 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .pk .last{display:inline-flex;flex-direction:column;align-items:center;margin:2px;vertical-align:top}.pk .last .mc{margin:0;border-radius:5px;animation:fromp 1.1s ease-in-out infinite}.pk .last i{font-style:normal;font-size:11px;font-weight:700;color:#b97a10;line-height:1.3}
 /* the pile takes only the room it needs, so the peek button sits close to it and the history gets the rest; wider when wilds peek out */
 /* peek stands between the deck and the pile, so it never moves when wilds widen the pile */
-#stock{margin-right:0}#stock+#pile{margin-left:6px}#pile{width:64px}#pile.wide{width:92px}.mid{gap:3px}.mid .log{margin-inline-start:0}
+/* one outline for the pile, whatever lies in it or is written under it; its card stands at the left edge, right by the peek button */
+.mid{gap:3px}.mid .log{margin-inline-start:0}#pile{width:88px;padding:3px 0;overflow:visible}#pile .pilew{margin:0 auto 0 4px}#pile .pilew.bare{margin-left:11px}#pile>span:last-child{text-align:left;padding-left:4px}
 /* the invitation with a code to scan (offline play) */
 #invite{position:fixed;inset:0;z-index:70;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px}
 #invite .box{text-align:center;zoom:var(--z,1)}#invite canvas{width:min(240px,100%);height:auto;image-rendering:pixelated;background:#fff}

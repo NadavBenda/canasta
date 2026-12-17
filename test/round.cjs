@@ -37,9 +37,7 @@ const OUT = process.argv[2], PORT = 8486, id = (r, s, d = 0) => d * 52 + s * 13 
     // A: ready
     const p1 = await page('tester', '/g/aaaaa'), p2 = await page('nitsan', '/g/aaaaa');
     await p1.waitForSelector('#nx'); await p2.waitForSelector('#nx'); await p1.waitForTimeout(500);
-    const story = await p1.textContent('.story').catch(() => '');
-    console.log('     story:', story.replace(/\s+/g, ' ').trim());
-    ok(/לאן הלכו הנקודות/.test(story) && /לקיחות קופה/.test(story), 'end of round: where the points went');
+    ok(!!(await p1.$('.box table')) && !(await p1.$('.story')), 'end of round: the score table, without "where the points went"');
     await p1.screenshot({ path: OUT + '/round-end.png' });
     await p1.click('#nx'); await p1.waitForTimeout(700);
     const l1 = await p1.textContent('#nx'), d1 = await p1.$eval('#nx', e => e.disabled), l2 = await p2.textContent('#nx');

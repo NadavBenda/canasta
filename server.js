@@ -195,7 +195,7 @@ function payload(room, c) {
   }
   const ended = g && (g.phase === 'roundEnd' || g.phase === 'gameOver');
   return { t: 'state', ver: VER, level: levelName(room), memory: room.memory || 'human', helpers: room.helpers !== false, coach: (room.coach || []).filter(x => x.round === g?.round && (ended || x.seat === seat)), thoughts: ended ? room.th : undefined, // revealed only after the round
-    code: room.code, seat, seats, game, ready: ended ? room.ready?.seats || [] : undefined, story: ended ? E.roundStory(g) : undefined };
+    code: room.code, seat, seats, game, ready: ended ? room.ready?.seats || [] : undefined };
 }
 // Next round / new game starts when every person at the table who is here has pressed (computer players never wait).
 function ready(room, seat) {

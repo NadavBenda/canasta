@@ -1,6 +1,6 @@
 import * as E from '/engine.js';
 import { closed, closedKey, edge, setArt, SYM, rn, face, back, tiny, mc, small, badge, count, red3, pin, IC, cardUrl, backUrl } from '/art.js';
-import { opt, setOpt, play, buzz, log as soundLog } from '/sound.js';
+import { opt, setOpt, play, buzz, hush, log as soundLog } from '/sound.js';
 const { RANK, SUIT, isWild } = E;
 const $ = s => document.querySelector(s), app = $('#app'), modal = $('#modal'), fx = $('#fx');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -151,35 +151,49 @@ async function showRed3(e, b) {
 function endSound(g, seat) { const t = seat < 0 ? 0 : seat & 1, d = g.result.teams[t].total - g.result.teams[1 - t].total; buzz([60, 60, 120]);
   if (g.phase === 'gameOver') return celebrate(seat < 0 ? null : g.winner === t, g, t);
   play(d >= 0 ? 'win' : 'lose'); }
-// End of the whole game: a big banner over everything, confetti for a win, slowly falling suits for a loss, and its own sound.
+// End of the whole game: a big banner over everything, about ten seconds of confetti and fireworks for a win (falling suits for a loss), its own music and vibration. A tap ends it.
 function celebrate(win, g, t) {
-  play(win === false ? 'defeat' : 'victory'); buzz(win === false ? [300, 120, 300, 120, 700] : [80, 60, 80, 60, 80, 60, 400]);
+  const lost = win === false, LONG = lost ? 9000 : 10500;
+  play(lost ? 'defeat' : 'victory');
+  // the vibration follows the music
+  buzz(lost ? [300, 120, 300, 120, 300, 120, 800, 800, 200, 700, 200, 700, 300, 700, 500, 1200]
+    : [90, 40, 90, 40, 90, 50, 700, 1100, ...Array(8).fill([180, 80, 80, 60, 80, 120, 180, 100]).flat(), 150, 60, 150, 60, 900]);
   const names = k => [0, 1, 2, 3].filter(i => (i & 1) === k).map(i => esc(N(i))).join(' ו');
   const w = g.winner, sc = `<b dir="ltr">${fmt(g.scores[t])}</b> : <b dir="ltr">${fmt(g.scores[1 - t])}</b>`;
-  const el = document.createElement('div'); el.className = 'party ' + (win === false ? 'lost' : 'won');
-  el.innerHTML = `<canvas></canvas><div class="pbox"><div class="big">${win === false ? '🤝' : '🏆'}</div><h1>${win === true ? 'ניצחנו!' : win === false ? 'הם ניצחו הפעם' : `${names(w)} ניצחו!`}</h1>
-    <div class="sc">${win === null ? `<b dir="ltr">${fmt(g.scores[w])}</b> : <b dir="ltr">${fmt(g.scores[1 - w])}</b>` : sc}</div><div class="sub">${win === false ? 'משחק טוב! המשחק הבא שלכם' : 'סוף המשחק'}</div></div>`;
+  const el = document.createElement('div'); el.className = 'party ' + (lost ? 'lost' : 'won');
+  el.innerHTML = `${lost ? '' : '<div class="rays"></div>'}<canvas></canvas><div class="pbox"><div class="big">${lost ? '🤝' : '🏆'}</div><h1>${win === true ? 'ניצחנו!' : lost ? 'הם ניצחו הפעם' : `${names(w)} ניצחו!`}</h1>
+    <div class="sc">${win === null ? `<b dir="ltr">${fmt(g.scores[w])}</b> : <b dir="ltr">${fmt(g.scores[1 - w])}</b>` : sc}</div><div class="sub">${lost ? 'משחק טוב! המשחק הבא שלכם' : 'סוף המשחק'}</div></div>`;
   document.body.append(el);
-  const cv = el.querySelector('canvas'), x = cv.getContext('2d'), D = devicePixelRatio || 1, W = innerWidth, H = innerHeight; cv.width = W * D; cv.height = H * D; x.scale(D, D);
-  const C = win === false ? ['#8fa3c7', '#b7c3d9', '#6d7fa3', '#c9cfdb'] : ['#f2c14e', '#eb6834', '#2a78d6', '#1baf7a', '#e87ba4', '#ffffff', '#d3142f'];
-  const P = [], add = (n, f) => { for (let i = 0; i < n; i++) P.push(f()); };
-  if (win === false) add(90, () => ({ x: Math.random() * W, y: -20 - Math.random() * H * .6, vx: (Math.random() - .5) * .4, vy: .8 + Math.random() * 1.2, r: Math.random() * 6, vr: (Math.random() - .5) * .04, s: 16 + Math.random() * 14, k: '♠♥♦♣'[i4()], c: C[i4()] }));
-  else for (const side of [0, 1]) add(110, () => ({ x: side ? W + 10 : -10, y: H * .85, vx: (side ? -1 : 1) * (2 + Math.random() * 7), vy: -(9 + Math.random() * 9), r: Math.random() * 6, vr: (Math.random() - .5) * .3, w: 6 + Math.random() * 6, h: 3 + Math.random() * 5, c: C[Math.random() * C.length | 0], wob: Math.random() * 6 }));
-  function i4() { return Math.random() * 4 | 0; }
-  let raf = 0, t0 = performance.now(), more = win !== false ? 2 : 0;
+  const cv = el.querySelector('canvas'), x = cv.getContext('2d'), D = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight; cv.width = W * D; cv.height = H * D; x.scale(D, D);
+  const C = lost ? ['#8fa3c7', '#b7c3d9', '#6d7fa3', '#c9cfdb'] : ['#f2c14e', '#eb6834', '#2a78d6', '#1baf7a', '#e87ba4', '#ffffff', '#d3142f'];
+  const any = () => C[Math.random() * C.length | 0], i4 = () => Math.random() * 4 | 0;
+  let P = [];
+  const add = (n, f) => { for (let i = 0; i < n; i++) P.push(f()); };
+  const bit = () => ({ r: Math.random() * 6, vr: (Math.random() - .5) * .3, w: 6 + Math.random() * 6, h: 3 + Math.random() * 5, c: any(), wob: Math.random() * 6 });
+  const cannons = n => { for (const side of [0, 1]) add(n, () => ({ ...bit(), x: side ? W + 10 : -10, y: H * .85, vx: (side ? -1 : 1) * (2 + Math.random() * 7), vy: -(9 + Math.random() * 9) })); };
+  const rain = n => add(n, () => ({ ...bit(), x: Math.random() * W, y: -10 - Math.random() * 40, vx: (Math.random() - .5) * 2, vy: 1 + Math.random() * 2 }));
+  const firework = () => { const fx0 = W * (.12 + Math.random() * .76), fy = H * (.08 + Math.random() * .42), c = any(), v = 3 + Math.random() * 3; add(44, () => { const a = Math.random() * 2 * Math.PI, s = v * (.45 + Math.random() * .6); return { spark: 1, x: fx0, y: fy, vx: Math.cos(a) * s, vy: Math.sin(a) * s, c, life: 1 }; }); };
+  const suits = n => add(n, () => ({ k: '♠♥♦♣'[i4()], x: Math.random() * W, y: -20 - Math.random() * H * .3, vx: (Math.random() - .5) * .4, vy: .8 + Math.random() * 1.2, r: Math.random() * 6, vr: (Math.random() - .5) * .04, s: 16 + Math.random() * 14, c: C[i4()] }));
+  // when what happens, in the order of the music
+  const Q = lost ? [0, 1500, 3000, 4500, 6000].map(ms => [ms, () => suits(ms ? 30 : 70)])
+    : [[0, () => cannons(90)], [1060, () => { rain(70); firework(); firework(); }], [2300, () => cannons(60)], [3900, () => cannons(50)], [5500, () => cannons(60)], [7100, () => cannons(50)], [8900, () => { cannons(100); rain(90); firework(); firework(); firework(); }],
+      ...Array.from({ length: 11 }, (_, i) => [1700 + i * 650, firework]), ...Array.from({ length: 9 }, (_, i) => [1500 + i * 850, () => rain(22)])].sort((a, b) => a[0] - b[0]);
+  let raf = 0, t0 = performance.now(), before = t0, next = 0;
   const step = now => {
-    const age = now - t0; x.clearRect(0, 0, W, H);
-    if (more && age > 900 * (3 - more)) { more--; add(80, () => ({ x: Math.random() * W, y: -10, vx: (Math.random() - .5) * 2, vy: 1 + Math.random() * 2, r: Math.random() * 6, vr: (Math.random() - .5) * .3, w: 6 + Math.random() * 6, h: 3 + Math.random() * 5, c: C[Math.random() * C.length | 0], wob: Math.random() * 6 })); }
+    const age = now - t0, k = Math.min(3, Math.max(0, now - before) / 16.7); before = now; x.clearRect(0, 0, W, H);
+    while (next < Q.length && Q[next][0] <= age) Q[next++][1]();
+    P = P.filter(p => p.y < H + 30 && (p.life === undefined || p.life > 0));
     for (const p of P) {
-      if (p.k) { p.x += p.vx; p.y += p.vy; p.r += p.vr; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.globalAlpha = .85; x.fillStyle = p.c; x.font = `${p.s}px serif`; x.fillText(p.k, 0, 0); x.restore(); continue; }
-      p.vy += .25; p.vx *= .985; p.vy = Math.min(p.vy, 3.2); p.x += p.vx + Math.sin(age / 200 + p.wob) * .6; p.y += p.vy; p.r += p.vr;
+      if (p.spark) { p.vx *= .965; p.vy = p.vy * .965 + .07 * k; p.x += p.vx * k; p.y += p.vy * k; p.life -= .014 * k; x.globalAlpha = Math.max(0, p.life); x.fillStyle = p.c; x.beginPath(); x.arc(p.x, p.y, 1.5 + 2 * Math.max(0, p.life), 0, 7); x.fill(); x.globalAlpha = 1; continue; }
+      if (p.k) { p.x += p.vx * k; p.y += p.vy * k; p.r += p.vr * k; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.globalAlpha = .85; x.fillStyle = p.c; x.font = `${p.s}px serif`; x.fillText(p.k, 0, 0); x.restore(); continue; }
+      p.vy = Math.min(p.vy + .25 * k, 3.2); p.vx *= .985; p.x += (p.vx + Math.sin(age / 200 + p.wob) * .6) * k; p.y += p.vy * k; p.r += p.vr * k;
       x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.c; x.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(age / 150 + p.wob))); x.restore();
     }
-    if (age < 7000 && opt.anim) raf = requestAnimationFrame(step); else x.clearRect(0, 0, W, H);
+    if (age < LONG + 2600) raf = requestAnimationFrame(step); else x.clearRect(0, 0, W, H);
   };
   if (opt.anim) raf = requestAnimationFrame(step);
   const bye = () => { el.classList.add('out'); setTimeout(() => { cancelAnimationFrame(raf); el.remove(); }, 2600); };
-  const tm = setTimeout(bye, 4500); el.onclick = () => { clearTimeout(tm); el.onclick = null; bye(); };
+  const tm = setTimeout(bye, LONG); el.onclick = () => { clearTimeout(tm); el.onclick = null; hush(); bye(); };
 }
 window.__party = celebrate; // for screenshots
 const order = (cs, type) => cs.sort((a, b) => (type === 'seq' ? RANK[a] - RANK[b] : isWild(b) - isWild(a))); // wilds first = underneath; the card in full view is the set's rank
@@ -218,11 +232,11 @@ function pileFace(g) {
 // Where a thrown card will lie. The pile moves aside for wilds (and a wild lies across), so lay it out with the new card and measure.
 function pileSpot(card) {
   const cur = $('#pile .pilew'), box = $('#pile'); if (!cur) return box;
-  const tmp = document.createElement('div'), g = st.game, wide = box.classList.contains('wide');
+  const tmp = document.createElement('div'), g = st.game;
   tmp.innerHTML = pileFace({ ...g, pileTop: card, pileCards: [...g.pileCards, card] });
-  const next = tmp.firstElementChild; cur.replaceWith(next); if (isWild(card)) box.classList.add('wide');
+  const next = tmp.firstElementChild; cur.replaceWith(next);
   const rect = (next.querySelector('.across') || next.querySelector('.up') || next.querySelector('.side') || next).getBoundingClientRect();
-  next.replaceWith(cur); box.classList.toggle('wide', wide);
+  next.replaceWith(cur);
   return { getBoundingClientRect: () => rect, turn: isWild(card) && next.querySelector('.across') ? 90 : 0 };
 }
 function meldHtml(m, t, cls = '', attr = '') {
@@ -493,7 +507,7 @@ function renderGame() {
   <div class="scroll">${isEnd && review ? `<div class="reveal"><b>${me >= 0 ? 'מה נשאר לאחרים ביד' : 'הקלפים שנשארו ביד'}</b>${[0, 1, 2, 3].filter(i => i !== me).map(i => `<div><span class="nm ${(i & 1) === team ? 'us-c' : 'them-c'}">${esc(N(i))}</span> <span class="rv">${sorted(g.result.hands[i]).map(small).join('') || '—'}</span></div>`).join('')}</div>` : ''}${zone(them, 'הם', 'them-c', `עוד לא ירדו (מינימום ${E.RULES.minMeld(g.scores[them])})`)}
   <div class="mid"><div class="stack ${drawP && !pileSt ? 'hot' : ''}" id="stock">${g.stock ? back() : '<div class="face slot"></div>'}<span>חפיסה ${g.stock}</span></div>
   ${st.helpers !== false ? `<button id="peek" ${g.pileCount ? '' : 'disabled'} aria-label="הצצה בקופה">${IC.eye}<span>הצצה</span></button>` : ''}
-  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''} ${g.pileWild ? 'wide' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
+  <div class="stack ${canTake && !pileSt ? 'hot' : ''} ${playP && sel.size === 1 ? 'throw' : ''} ${pileSt ? 'chosen' : ''}" id="pile">${pileFace(g)}<span>${playP && sel.size === 1 ? '⬇ לזרוק' : `קופה <b class="${g.pileCount >= 10 ? 'big' : ''}">${g.pileCount}</b>${g.pileWild ? ` · צריך ${2 + g.pileWild}` : ''}`}</span></div>
   <div class="log" ${st.helpers !== false ? 'id="logx"' : ''}>${visLog(g.log).slice(st.helpers !== false ? -4 : -1).reverse().map(e => `<div>${logHtml(e)}</div>`).join('')}</div></div>
   ${zone(team, 'אנחנו', 'us-c', `עוד לא ירדנו (מינימום ${min})`)}</div>
   ${staged.length ? `<div class="staged">${staged.map((s, i) => `<div class="sg ${s.pile ? 'pl-g' : ''}" data-st="${i}">${groupCards(s).map((c, k) => `<span data-sc="${c}" ${s.pile && !k ? 'class="fromp" title="הקלף העליון בקופה"' : ''}>${small(c)}</span>`).join('')}${s.pile && !E.classify(groupCards(s)) ? '?' : ''}</div>`).join('')}<b class="tot">${opened ? total + ' נק׳' : full ? 'עולה ✓' : `${total}/${min}${total < min ? ` (חסר ${min - total})` : ' ✓'}`}</b>${pileSt || playP ? `<button id="open" ${ready ? '' : 'disabled'}>${pileSt ? 'לקחת ולרדת' : opened ? 'להוריד הכול' : 'לרדת'}</button>` : ''}<button id="unst" class="ghost">✕</button></div>` : ''}
@@ -673,7 +687,7 @@ function showPile() { // everything in the pile was thrown face up
 const canFs = () => !!document.documentElement.requestFullscreen && !matchMedia('(display-mode: fullscreen)').matches || !!document.fullscreenElement;
 async function fullscreen() { try { document.fullscreenElement ? await document.exitFullscreen() : await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { toast('הדפדפן לא מאפשר מסך מלא'); } }
 function close(id) { $(id).onclick = () => { modal.innerHTML = ''; }; }
-// ---- round end: everyone presses when ready; a short account of where the points went ----
+// ---- round end: everyone presses when ready; the score table ----
 const iAmReady = () => (st.ready || []).includes(st.seat);
 function nxLabel() {
   const g = st.game, over = g.phase === 'gameOver', r = st.ready || [];
@@ -681,17 +695,6 @@ function nxLabel() {
   if (r.includes(st.seat)) return `מחכים ל${wait.map(i => esc(N(i))).join(' ול') || 'שאר השחקנים'}…`;
   const others = r.filter(i => i !== st.seat).map(i => esc(N(i)));
   return (over ? 'משחק חדש' : 'לסיבוב הבא') + (others.length ? ` (${others.join(', ')} ${others.length > 1 ? 'מוכנים' : 'מוכן'})` : '');
-}
-function storyHtml(t) {
-  const S = st.story; if (!S || st.seat < 0) return '';
-  const T = S.teams, mine = [0, 1, 2, 3].filter(i => (i & 1) === t), L = [];
-  const fed = T[t].fed; if (fed.length) L.push(`🍽️ קופות גדולות שהלכו להם מיד אחרי זריקה שלנו: ${fed.map(f => `${f.n} קלפים (אחרי ${esc(N(f.seat))})`).join(', ')}`);
-  L.push(`📥 לקיחות קופה: אנחנו ${T[t].takes}${T[t].cards ? ` (${T[t].cards} קלפים)` : ''}, הם ${T[1 - t].takes}${T[1 - t].cards ? ` (${T[1 - t].cards} קלפים)` : ''}`);
-  const caught = !(st.game.result.out >= 0 && (st.game.result.out & 1) === t); // when we went out, what the partner held was no mistake
-  const w = mine.filter(i => S.seats[i].wilds); if (caught && w.length) L.push(`🃏 ג׳וקרים ו-2 שנשארו ביד: ${w.map(i => `${esc(N(i))} ${S.seats[i].wilds} (‎-${S.seats[i].wildPts})`).join(', ')}`);
-  const f = mine.filter(i => S.seats[i].fit); if (caught && f.length) L.push(`➕ קלפים שהתאימו לסדרה שלנו ונשארו ביד: ${f.map(i => `${esc(N(i))} ${S.seats[i].fit} (‎-${S.seats[i].fitPts})`).join(', ')}`);
-  if (S.firstCan >= 0) L.push(`🏁 קנסטה ראשונה: ${S.firstCan === t ? 'אנחנו' : 'הם'}`);
-  return `<div class="story"><b>לאן הלכו הנקודות</b>${L.map(x => `<div>${x}</div>`).join('')}</div>`;
 }
 function endModal() {
   const g = st.game;
@@ -706,7 +709,6 @@ function endModal() {
   <tr class="tot"><td>הסיבוב</td><td dir="ltr">${fmt(A.total)}</td><td dir="ltr">${fmt(B.total)}</td></tr><tr class="tot"><td>סך הכול</td><td dir="ltr">${fmt(g.scores[t])}</td><td dir="ltr">${fmt(g.scores[1 - t])}</td></tr></table>
   ${[A, B].map((x, i) => (x.canasta ? '' : `<div>${i ? 'להם' : 'לנו'} אין קנסטה, ולכן הכול נספר במינוס.</div>`)).join('')}
   <div id="outv">${outLine()}</div>
-  ${storyHtml(t)}
   <div style="font-size:13px;margin-top:6px">${g.result.hands.map((h, i) => (h.length ? `<div><b>${esc(N(i))}:</b> ${sorted(h).map(mini).join('')}</div>` : '')).join('')}</div>
   <div class="btns"><button id="rv" class="ghost">לראות את הלוח</button>${st.seat >= 0 ? '<button id="cs" class="ghost">המאמן</button>' : ''}${st.seat >= 0 ? `<button id="nx" ${iAmReady() ? 'disabled' : ''}>${nxLabel()}</button>` : ''}</div></div>`;
   if ($('#cs')) $('#cs').onclick = showCoach;

@@ -39,7 +39,7 @@ const OUT = process.argv[2], PORT = 8483, id = (r, s, d = 0) => d * 52 + s * 13 
     console.log('     note:', text.replace(/\s+/g, ' ').trim());
     ok(shown && /עדיף/.test(text), 'after a throw that feeds a big pile, the coach says what was better');
     ok(/לקח מהקופה/.test(text), 'and gives the concrete reason: the next player took two of that rank from the pile earlier');
-    await p.waitForSelector('#coachN:has-text("ואכן")', { timeout: 8000 }).catch(() => {}); const text2 = await p.$('#coachN') ? await p.textContent('#coachN') : ''; console.log('     later:', text2.replace(/\s+/g, ' ').trim()); ok(/ואכן/.test(text2), 'once he really takes the pile, the note says so');
+    await p.waitForTimeout(2500); const text2 = await p.$('#coachN') ? await p.textContent('#coachN') : ''; ok(!/ואכן/.test(text2), 'no "ואכן" sentence after the next player takes the pile');
     await p.screenshot({ path: OUT + '/coach-note.png' });
     await p.click('#coachN'); await p.waitForTimeout(150); ok(!(await p.$('#coachN')), 'tap hides the note');
     const q = await c.newPage(); await q.goto('http://127.0.0.1:' + PORT + '/g/bbbbb'); await q.waitForSelector('#cs', { timeout: 5000 });

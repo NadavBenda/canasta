@@ -804,7 +804,7 @@ const COACH_LEVELS = {
   normal: { name: 'רגיל', about: 'הבדלים ברורים (בערך 80 נקודות לסיבוב ומעלה).', min: 80, z: 2 },
   chatty: { name: 'מפורט', about: 'מעיר הרבה: גם על הבדלים קטנים יותר (בערך 40 נקודות לסיבוב ומעלה).', min: 40, z: 1.500 },
 };
-const worth = (x, lvl = 'normal') => { const L = COACH_LEVELS[lvl === 'off' ? 'normal' : lvl] || COACH_LEVELS.normal; if (x?.kind === 'out') return lvl === 'chatty' || (x.gain >= L.min && x.gain > L.z * x.se); return !!(x && (x.why?.length || (x.after && x.verdict === 'worse')) && x.gain >= L.min && x.gain > L.z * x.se); };
+const worth = (x, lvl = 'normal') => { const L = COACH_LEVELS[lvl === 'off' ? 'normal' : lvl] || COACH_LEVELS.normal; if (x?.kind === 'out') return lvl === 'chatty' || (x.gain >= L.min && x.gain > L.z * x.se); return !!(x && x.why?.length && x.gain >= L.min && x.gain > L.z * x.se); };
 const pct = p => Math.round(p * 100) + '%';
 function moveName(a) {
   if (!a) return '';
@@ -948,10 +948,9 @@ function outLine() { // shown with the round's score: the coach's call on my las
 }
 function coachText(x) {
   if (x.kind === 'out') return outText(x);
-  if (x.kind === 'turn') return `בתור הזה: ${(x.why || []).map(w => whyText(w, x)).join(' ')}${x.after && x.why?.some(w => w.k === 'turnThrow') ? ` ואכן, אחרי שזרקת ${small(x.why.find(w => w.k === 'turnThrow').card)}, ${esc(N(x.after.who))} לקח את הקופה (${x.after.n} קלפים).` : ''} (${ptsText(x)})${tipLine(x)}`;
+  if (x.kind === 'turn') return `בתור הזה: ${(x.why || []).map(w => whyText(w, x)).join(' ')} (${ptsText(x)})${tipLine(x)}`;
   const pts = ptsText(x);
-  const fed = x.after && x.kind === 'discard' && x.verdict === 'worse' ? `ואכן, אחרי שזרקת ${small(x.mine.a.card)}, ${esc(N(x.after.who))} לקח את הקופה (${x.after.n} קלפים).` : '';
-  const why = [...(x.why || []).map(w => whyText(w, x)), fed].filter(Boolean).join(' ');
+  const why = (x.why || []).map(w => whyText(w, x)).filter(Boolean).join(' ');
   if (x.verdict === 'best') return `מהלך טוב (${pts} יותר מ${moveName(x.best.a)}). ${why}${tipLine(x)}`;
   return `${moveName(x.best.a)} היה עדיף על ${moveName(x.mine.a)} (${pts}). ${why}${tipLine(x)}`;
 }

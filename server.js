@@ -226,8 +226,9 @@ function lineups(pid) { // wins and losses of finished games, by partner and opp
   }
   return [...by.values()].reverse().slice(0, 6);
 }
-function openGames(pid) {
-  return Object.values(rooms).filter(r => r.game && r.game.phase !== 'gameOver' && seatOf(r, pid) >= 0).sort((a, b) => b.last - a.last).slice(0, 20).map(r => {
+function openGames(pid, pins = []) { // the latest 30, plus any pinned ones that are older
+  const mine = Object.values(rooms).filter(r => r.game && r.game.phase !== 'gameOver' && seatOf(r, pid) >= 0).sort((a, b) => b.last - a.last);
+  return mine.filter((r, i) => i < 30 || pins.includes(r.code)).map(r => {
     const i = seatOf(r, pid), g = r.game, name = k => (r.seats[k].pid ? r.seats[k].name : BOTS[k]);
     return { code: r.code, partner: name((i + 2) & 3), opp: [name((i + 1) & 3), name((i + 3) & 3)], us: g.scores[i & 1], them: g.scores[1 - (i & 1)], round: g.round, last: r.last, myTurn: g.turn === i && g.phase !== 'roundEnd' };
   });
@@ -277,7 +278,7 @@ function handle(c, m) {
     if (m.code) { const r = rooms[String(m.code).toLowerCase()]; if (!r) return send(c, { t: 'err', m: 'המשחק לא נמצא', gone: true }); c.room = r; push(r); runBots(r); } return; }
   if (m.t === 'lan') return send(c, { t: 'lan', urls: c.local ? lanUrls() : null });
   if (!c.pid) return;
-  if (m.t === 'mine') return send(c, { t: 'mine', games: openGames(c.pid), tally: lineups(c.pid) });
+  if (m.t === 'mine') return send(c, { t: 'mine', games: openGames(c.pid, Array.isArray(m.pins) ? m.pins.slice(0, 50).map(String) : []), tally: lineups(c.pid) });
   if (m.t === 'create') {
     if (Object.keys(rooms).length > 500) return send(c, { t: 'err', m: 'יותר מדי משחקים פתוחים' });
     const r = { code: code(), seats: [{}, {}, {}, {}], game: null, last: Date.now(), helpers: false }; // new tables: no peeking at the pile or the history

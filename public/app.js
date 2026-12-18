@@ -43,7 +43,7 @@ async function pump() {
 function settle(m) { // put the real state on screen
   st = m; sent = false;
   picking = null;
-  if (m.seat >= 0) { store.set('last', m.code); if (hidden().includes(m.code)) store.set('hidden', JSON.stringify(hidden().filter(c => c !== m.code))); }
+  if (m.seat >= 0) { store.set('last', m.game?.phase === 'gameOver' ? '' : m.code);  }
   if (code !== m.code) { code = m.code; history.replaceState(null, '', '/g/' + code); lock(); }
   const g = m.game;
   if (g) {
@@ -92,6 +92,8 @@ async function show(m) {
       await fly($('#stock .face'), seatEl(e.seat), backUrl(), 380 * F, got >= 0 ? cardUrl(got) : null);
       upd({ stock: Math.max(0, g.stock - 1), counts: cnt(e.seat, 1), ...(mine ? { hand: b.hand.filter(c => g.hand.includes(c) || b.justDrawn.includes(c)), justDrawn: b.justDrawn } : {}) }); render(); await sleep(mine ? 0 : 450);
     } else if (e.t === 'red3') {
+      if (opt.anim) { play('draw'); await fly($('#stock .face'), seatEl(e.seat), backUrl(), 380 * F, cardUrl(e.card ?? 14)); }
+      st = { ...st, game: { ...st.game, stock: Math.max(0, st.game.stock - 1) } };
       await showRed3(e, b); upd({ red3: st.game.red3 }); render();
     } else if (e.t === 'reshuffle') { play('shuffle'); toast('הקופה עורבבה לחפיסה חדשה'); upd({ stock: g.pileCount, pileCards: [], pileCount: 0, pileTop: -1, pileWild: 0 }); render(); await sleep(500);
     } else if (e.t === 'discard') {
@@ -287,17 +289,19 @@ function renderHome() {
   modal.innerHTML = '';
   app.innerHTML = `<div class="home"><div class="brand"><img src="/logo-cards.svg" alt="" class="logo"><div><h1>קנסטה</h1><div class="by">לפי חוקי הבית של משפחת שטרן</div></div></div><input id="nm" maxlength="14" placeholder="השם שלך" value="${esc(isGuest(name) ? '' : name)}"><button id="new">משחק חדש</button>${store.get('last') ? '<button class="sec" id="lastg">לחזור למשחק האחרון</button>' : ''}<div class="row2"><button class="ghost" id="rules">חוקי המשחק</button><button class="ghost" id="tut">סיור באפליקציה</button></div>${online ? '' : '<div>מתחבר…</div>'}<div class="credit"><img src="/us.jpg" alt="נדב וניצן בנפאל"><div><span>פותח ע״י נדב וניצן</span><small>נפאל 2026</small></div></div></div>`;
   $('#tut').onclick = () => showTutorial(0, true);
-  if ($('#lastg')) $('#lastg').onclick = () => send({ t: 'mine' }); // with several games open, the person chooses
+  if ($('#lastg')) $('#lastg').onclick = () => send({ t: 'mine', pins: pinned() }); // with several games open, the person chooses
   $('#new').onclick = () => { if (isGuest($('#nm').value.trim())) { $('#nm').focus(); return toast('קודם כותבים שם'); } name = $('#nm').value.trim(); store.set('name', name); send({ t: 'create', name }); };
   $('#rules').onclick = showRules;
 }
 // ---- "back to the last game": straight in with one open game, a list with several ----
 let picking = null;
-const hidden = () => { try { return JSON.parse(store.get('hidden') || '[]'); } catch { return []; } };
+const list = k => { try { return JSON.parse(store.get(k) || '[]'); } catch { return []; } }, hidden = () => list('hidden'), pinned = () => list('pinned');
 function openGame(c) { picking = null; send({ t: 'hello', pid, name, code: c }); } // the address follows once the table arrives
 function openMine(m) {
-  if (m.games.length < 2) return openGame(m.games[0]?.code || store.get('last'));
-  picking = m; renderPicker();
+  const games = m.games.filter(x => !hidden().includes(x.code)); // a game I removed stays removed
+  if (!games.length) { store.set('last', ''); render(); return toast('אין משחקים פתוחים. משחק שהגיע ל-10,000 כבר הסתיים.'); } // a finished game is not offered again
+  if (games.length < 2) return openGame(games[0].code);
+  picking = { ...m, games, more: false, tallyOpen: false }; renderPicker();
 }
 function ago(t) {
   const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), at = d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
@@ -307,17 +311,33 @@ function ago(t) {
 const who = n => (n ? esc(n) : 'המחשב');
 const vs = x => `עם ${who(x.partner)} נגד ${x.opp.length ? (x.opp.length === 2 ? x.opp.map(who).join(' ו') : `${who(x.opp[0])} והמחשב`) : 'המחשב'}`;
 const tallyHtml = list => (list.length ? `<div class="tally"><b>המאזן שלי</b>${list.map(x => `<div><span>${vs(x)}</span><span>${x.wins === 1 ? 'ניצחון אחד' : `${x.wins} ניצחונות`} · ${x.losses === 1 ? 'הפסד אחד' : `${x.losses} הפסדים`}</span></div>`).join('')}</div>` : '');
+// Pinned games first (a long press pins or unpins), then the latest five; the rest behind a button.
 function renderPicker() {
   modal.innerHTML = '';
-  const off = hidden(), shown = picking.games.filter(x => !off.includes(x.code)), n = picking.games.length - shown.length;
-  app.innerHTML = `<div class="home"><h2>המשחקים הפתוחים</h2>${shown.map((x, i) => `<div class="game ${i ? '' : 'first'}" data-go="${x.code}" role="button" tabindex="0">
-    <div><b>${vs(x)}</b><button class="hide" data-hide="${x.code}" aria-label="להסתיר">✕</button></div>
+  const pins = pinned(), all = [...picking.games.filter(x => pins.includes(x.code)), ...picking.games.filter(x => !pins.includes(x.code))];
+  const nPin = all.filter(x => pins.includes(x.code)).length, cut = Math.max(nPin + 5, 5), shown = picking.more ? all : all.slice(0, cut), rest = all.length - shown.length;
+  const tally = picking.tally || [];
+  app.innerHTML = `<div class="home picker"><div class="ptop"><h2>המשחקים הפתוחים</h2>${tally.length ? `<button class="ghost small" id="tallyb">${picking.tallyOpen ? 'להסתיר את המאזן' : '📊 המאזן שלי'}</button>` : ''}</div>
+    ${picking.tallyOpen ? tallyHtml(tally) : ''}
+    ${shown.map((x, i) => { const pin = pins.includes(x.code); return `<div class="game ${i ? '' : 'first'} ${pin ? 'pinned' : ''}" data-go="${x.code}" role="button" tabindex="0">
+    <div><b>${pin ? '📌 ' : ''}${vs(x)}</b><button class="hide" data-hide="${x.code}" aria-label="למחוק מהרשימה">✕</button></div>
     <div><span><b class="us-c">אנחנו <bdi>${fmt(x.us)}</bdi></b> · <b class="them-c">הם <bdi>${fmt(x.them)}</bdi></b></span><span>סיבוב ${x.round}${x.myTurn ? ' · התור שלך' : ''}</span></div>
-    <small>שוחק ${ago(x.last)}</small></div>`).join('') || '<div>כל המשחקים מוסתרים.</div>'}
-    ${n ? `<button class="ghost" id="unhide">להציג מוסתרים (${n})</button>` : ''}${tallyHtml(picking.tally)}<button class="ghost" id="homeb">חזרה</button></div>`;
-  app.querySelectorAll('[data-go]').forEach(e => (e.onclick = () => openGame(e.dataset.go)));
-  app.querySelectorAll('[data-hide]').forEach(b => (b.onclick = ev => { ev.stopPropagation(); store.set('hidden', JSON.stringify([...hidden(), b.dataset.hide].slice(-50))); renderPicker(); }));
-  if ($('#unhide')) $('#unhide').onclick = () => { store.set('hidden', '[]'); renderPicker(); };
+    <small>שוחק ${ago(x.last)}</small></div>`; }).join('')}
+    ${rest ? `<button class="ghost" id="moreb">עוד ${rest} משחקים</button>` : ''}
+    <div class="phint">לחיצה ארוכה על משחק מצמידה אותו למעלה (ושוב, מבטלת).</div><button class="ghost" id="homeb">חזרה</button></div>`;
+  app.querySelectorAll('[data-go]').forEach(e => {
+    let t = null, long = false; const stop = () => { clearTimeout(t); t = null; };
+    e.onpointerdown = () => { long = false; stop(); t = setTimeout(() => { long = true; const c = e.dataset.go, p = pinned(), on = !p.includes(c);
+      store.set('pinned', JSON.stringify(on ? [...p, c] : p.filter(x => x !== c))); if (opt.vib) navigator.vibrate?.(20); toast(on ? 'המשחק הוצמד למעלה 📌' : 'ההצמדה בוטלה'); renderPicker(); }, 550); };
+    e.onpointerup = e.onpointercancel = e.onpointerleave = stop; e.oncontextmenu = ev => ev.preventDefault();
+    e.onclick = () => { if (!long) openGame(e.dataset.go); };
+  });
+  app.querySelectorAll('[data-hide]').forEach(b => (b.onpointerdown = ev => ev.stopPropagation(), b.onclick = ev => { ev.stopPropagation();
+    if (!confirm('למחוק את המשחק מהרשימה? הוא לא יחזור אליה.')) return;
+    const c = b.dataset.hide; store.set('hidden', JSON.stringify([...hidden(), c].slice(-300))); store.set('pinned', JSON.stringify(pinned().filter(x => x !== c)));
+    if (store.get('last') === c) store.set('last', ''); picking.games = picking.games.filter(x => x.code !== c); renderPicker(); }));
+  if ($('#moreb')) $('#moreb').onclick = () => { picking.more = true; renderPicker(); };
+  if ($('#tallyb')) $('#tallyb').onclick = () => { picking.tallyOpen = !picking.tallyOpen; renderPicker(); };
   $('#homeb').onclick = () => { picking = null; render(); };
 }
 // First screen after opening a link: who is here, what is your name, where do you sit.
@@ -445,7 +465,7 @@ const TUT = [
   ['🃏', 'ברוכים הבאים', 'משחק קנסטה לפי חוקי הבית של משפחת שטרן: בזוגות, כל אחד מהטלפון שלו, מול חברים או מול המחשב. חמש שניות של הסבר.'],
   ['📱', 'מסך מלא', () => (standalone() ? 'המשחק כבר פתוח כאפליקציה. מעולה.' : `הכי נוח לשחק כאפליקציה, על כל המסך. ${IOS ? 'באייפון: בספארי לוחצים על כפתור השיתוף (ריבוע עם חץ) ובוחרים "הוספה למסך הבית".' : installEv ? 'לוחצים "להתקין" למטה.' : 'בכרום: תפריט ⋮ ← "התקנת אפליקציה" או "הוספה למסך הבית".'} אחר כך פותחים מהאייקון שעל המסך.`)],
   ['🂠', 'מתחילים תור', 'מקישים על החפיסה כדי לשלוף קלף, או על הקופה כדי לקחת אותה. כשיש בחירה, בוחרים מהיד את הקלפים שהולכים עם הקלף העליון, ואז "לקחת ולרדת".'],
-  ['⬇️', 'להוריד', 'בוחרים קלפים ביד (לחיצה ארוכה בוחרת את כל הקלפים מאותו מספר) ולוחצים "להוריד". אפשר להכין סדרות גם כשזה לא התור שלך. טעית? "↩ ביטול הורדה" עד שזורקים.'],
+  ['⬇️', 'להוריד', 'בוחרים קלפים ביד ולוחצים "להוריד". אפשר להכין סדרות גם כשזה לא התור שלך. טעית? "↩ ביטול הורדה" עד שזורקים.'],
   ['🗑️', 'לזרוק', 'בוחרים קלף אחד ומקישים על הקופה (היא מסומנת במסגרת אדומה), או גוררים את הקלף אליה. זה מסיים את התור.'],
   ['☰', 'עוד בתפריט', 'רמת המחשב, המאמן שמעיר על זריקות ("רק כשחשוב" כברירת מחדל), ההרגלים שלך לאורך המשחקים, וצלילים ורטט. החוקים המלאים נמצאים במסך הבית.'],
 ];
@@ -525,12 +545,8 @@ function renderGame() {
   sc.scrollTop = scrollTop;
   const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
   app.querySelectorAll('[data-c]').forEach(e => {
-    let t = null; const stop = () => { clearTimeout(t); t = null; };
-    e.onpointerdown = ev => { stop(); if (playP) { drag = { c: +e.dataset.c, x: ev.clientX, y: ev.clientY, el: e, ghost: null }; try { e.setPointerCapture(ev.pointerId); } catch {} }
-      t = setTimeout(() => { // a long press picks every card of that rank
-      t = null; const c = +e.dataset.c; if (isWild(c)) return; lpAt = Date.now();
-      const same = hand.filter(x => !isWild(x) && RANK[x] === RANK[c]), all = same.every(x => sel.has(x));
-      same.forEach(x => (all ? sel.delete(x) : sel.add(x))); if (opt.vib) navigator.vibrate?.(15); render(); }, 450); };
+    const stop = () => {};
+    e.onpointerdown = ev => { if (playP) { drag = { c: +e.dataset.c, x: ev.clientX, y: ev.clientY, el: e, ghost: null }; try { e.setPointerCapture(ev.pointerId); } catch {} } };
     e.onpointerup = e.onpointercancel = () => { stop(); if (drag && !drag.ghost) drag = null; }; e.onpointerleave = () => { if (!drag?.ghost) stop(); }; e.oncontextmenu = ev => ev.preventDefault();
     e.onpointermove = ev => { if (drag && drag.el === e) dragMove(ev, stop); };
     e.onclick = () => { if (isEnd || Date.now() - lpAt < 400) return; const c = +e.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); render(); };

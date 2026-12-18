@@ -46,7 +46,7 @@ const OUT = process.argv[2], PORT = 8486, id = (r, s, d = 0) => d * 52 + s * 13 
     ok(await p1.evaluate(() => window.__st().game.phase) === 'roundEnd', 'the round has not started yet');
     await p2.click('#nx'); await p1.waitForSelector('.hand .card', { timeout: 8000 }); await p1.waitForTimeout(800);
     ok(await p1.evaluate(() => window.__st().game.phase !== 'roundEnd' && !document.querySelector('#nx')), 'both ready: the next round starts');
-    // B: warnings, big pile, long press, red canasta
+    // B: warnings, big pile, long press (no longer picks the whole rank), red canasta
     const p3 = await page('tester', '/g/bbbbb'); await p3.waitForSelector('.hand .card'); await p3.waitForTimeout(600);
     const warn = await p3.$$eval('.pl.warn', es => es.map(e => e.textContent));
     ok(warn.length === 1 && /זיגי/.test(warn[0]) && !(await p3.$('.warn:not(.pl)')), 'the name of the one who can go out gets a red frame: ' + warn);
@@ -55,7 +55,7 @@ const OUT = process.argv[2], PORT = 8486, id = (r, s, d = 0) => d * 52 + s * 13 
     const box = await (await p3.$(`[data-c="${id(9, 0)}"]`)).boundingBox();
     await p3.mouse.move(box.x + 6, box.y + 10); await p3.mouse.down(); await p3.waitForTimeout(700); await p3.mouse.up(); await p3.waitForTimeout(500);
     const selN = await p3.$$eval('.hand .card.sel', es => es.length);
-    ok(selN === 3, 'long press picks all three 9s: ' + selN);
+    ok(selN === 1, 'a long press is just a tap: it picks only that card: ' + selN);
     await p3.screenshot({ path: OUT + '/warn.png' });
     await p3.click(`[data-c="${id(9, 0)}"]`, { position: { x: 6, y: 8 } }); // clears one; clear the rest
     await p3.evaluate(() => 0); let s = await p3.$$eval('.hand .card.sel', es => es.map(e => +e.dataset.c)); for (const x of s) await p3.click(`[data-c="${x}"]`, { position: { x: 6, y: 8 } });

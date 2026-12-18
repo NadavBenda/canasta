@@ -185,3 +185,5 @@ button.off{background:#777!important;color:#ddd!important;opacity:.55}
 .game>div{display:flex;justify-content:space-between;align-items:center;gap:8px}.game>div+div{flex-wrap:wrap}.game span{white-space:nowrap}.game small{display:block;opacity:.75;margin-top:3px}
 .game .hide{min-height:30px;width:30px;padding:0;background:none;border:0;box-shadow:none;color:inherit;opacity:.6;flex:none}
 .tally{font-size:12.5px;text-align:center}.tally div{display:flex;justify-content:space-between;gap:8px;margin-top:4px;text-align:start;opacity:.9}
+.picker .ptop{display:flex;justify-content:space-between;align-items:center;gap:8px}.picker .ptop h2{margin:0}.picker .small{min-height:34px;padding:4px 12px;font-size:14px;flex:none}
+.game.pinned{box-shadow:0 0 0 2px #f5c542}.game{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.phint{font-size:12px;opacity:.7;text-align:center}

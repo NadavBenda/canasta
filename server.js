@@ -49,7 +49,7 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
   room.coach = (room.coach || []).filter(x => x.round === round);
   rs.forEach((r, i) => {
     const x = { id: id * 2 + i, seat, turn, round, ...r };
-    if (x.kind === 'discard') x.after = room.fed?.[round + ':' + turn];
+    if (x.kind === 'discard' || x.why?.some(w => w.k === 'turnThrow')) x.after = room.fed?.[round + ':' + turn];
     // the throw and the whole turn are one moment: one note, the bigger verdict, the lessons of both (each lesson once)
     const decision = k => (k === 'draw' || k === 'out' ? k : 'throw');
     const same = room.coach.find(e => e.seat === seat && e.round === round && e.turn === turn && decision(e.kind) === decision(x.kind)); // one note per decision
@@ -62,7 +62,7 @@ function addCoach(room, seat, round, turn, id, rs, deal) {
   });
   push(room);
 }
-const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed' };
+const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed', turnThrow: 'feed' };
 const lessons = ws => ws.filter((w, i) => ws.findIndex(y => (LESSON[y.k] || y.k) === (LESSON[w.k] || w.k)) === i).slice(0, 3);
 const coachOn = (room, seat) => COACH && room.seats[seat]?.pid && !room.seats[seat].auto && !room.seats[seat].noCoach;
 function queueJob(job, urgent = false) {
@@ -124,7 +124,7 @@ if (COACH) spawnCoach();
 function noteTaken(room, taker, turn, n) {
   const g = room.game, from = (taker + 3) & 3; if (!room.seats[from]?.pid) return;
   const key = g.round + ':' + turn; (room.fed ||= {})[key] = { n, who: taker };
-  const x = (room.coach || []).find(e => e.seat === from && e.round === g.round && e.turn === turn && e.kind === 'discard');
+  const x = (room.coach || []).find(e => e.seat === from && e.round === g.round && e.turn === turn && (e.kind === 'discard' || e.why?.some(w => w.k === 'turnThrow')));
   if (x) { x.after = room.fed[key]; }
 }
 function coachTurn(room) { // the player is on turn again: wrap up the study of their last move

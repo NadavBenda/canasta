@@ -43,7 +43,7 @@ async function pump() {
 function settle(m) { // put the real state on screen
   st = m; sent = false;
   picking = null;
-  if (m.seat >= 0) { store.set('last', m.game?.phase === 'gameOver' ? '' : m.code);  }
+  if (m.seat >= 0) { store.set('last', m.game?.phase === 'gameOver' ? '' : m.code); if (hidden().includes(m.code)) store.set('hidden', JSON.stringify(hidden().filter(c => c !== m.code))); /* entering a game (e.g. from its link) brings it back to the list */  }
   if (code !== m.code) { code = m.code; history.replaceState(null, '', '/g/' + code); lock(); }
   const g = m.game;
   if (g) {
@@ -867,6 +867,8 @@ function whyText(w, x) {
     case 'lateTake': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. קופה של ${w.n} קלפים (${w.pts} נקודות) ביד הופכת למינוס אם הוא יוצא.`;
     case 'junkTake': return `בקופה היו ${w.n} קלפים שכמעט לא מתאימים לכם. הם רק מנפחים את היד.`;
     case 'missedCanasta': return `יכולתם לסגור עכשיו קנסטה${w.clean ? ' אדומה' : ''} של ${w.seq ? 'הרצף' : pairOf(w.rank)} (להוסיף ${w.cards.map(small).join('')}).${w.clean ? ' אדומה שווה 500. כשמחכים, היא נוטה להיסגר אחר כך עם ג׳וקר, ואז היא שחורה ושווה 300.' : ' כשמחכים, היא עלולה לא להיסגר לפני שהם יוצאים.'}`;
+    case 'turnThrow': { const rf = riskFacts(w.fb, who), sf = safeFacts(w.fg, null, who);
+      return `העיקר בתור הזה היה הזריקה, לא ההורדה: עדיף היה לזרוק ${small(w.better)} ולא ${small(w.card)}.${rf ? ` ${small(w.card)} מסוכן: ${rf}.` : ''}${sf ? ` ${small(w.better)} בטוח יותר: ${sf}.` : ''} ${w.meldPart <= 10 ? 'ההורדה עצמה כמעט לא שינתה.' : `ההורדה עצמה שינתה רק בערך ${pts(w.meldPart)} נקודות.`}`; }
     case 'meldedPairAway': return `השארת ביד פחות מזוג ${pairOf(w.rank)}. זוג ${pairOf(w.rank)} ביד הוא מה שמאפשר לקחת את הקופה כשמישהו זורק ${pairOf(w.rank)}.`;
     case 'heldTooMuch': return `${cardsLeft(w.oppMin)} ויש להם קנסטה. ${w.groups ? `${w.open ? `אפשר היה לרדת: ${w.groups.map(g => g.map(small).join('')).join(' + ')} = ${w.total} נקודות (המינימום ${w.min})` : `אפשר היה להוריד ${w.groups.map(g => g.map(small).join('')).join(' + ')}`}` : `השארתם ביד קלפים שאפשר היה להוריד (${w.cards.map(small).join('')})`}, ואם הם יוצאים הם נספרים לכם במינוס, בערך ${w.pts} נקודות.`;
     case 'safeThrow': if (x.after) return `${small(w.card)} נראה בטוח (${safeText(w.safe, who)}), אבל הפעם ${who} לקח איתו את הקופה. גם מהלך טוב לא תמיד מצליח.`;
@@ -889,8 +891,8 @@ const TIPS = {
   wastedWild: 'ג׳וקרים שומרים לסגירת קנסטה. מקפיאים רק קופה גדולה.', couldOut: 'יש קנסטה ויד קטנה? יוצאים לפני שהם מתקרבים.',
   shouldTake: 'קופה עם הרבה קלפים שמתאימים לכם, או עם ג׳וקרים, לוקחים.', lateTake: 'כשהיריב עומד לצאת, לא מנפחים את היד בקופה.',
   missedCanasta: 'אפשר לסגור קנסטה עכשיו? סוגרים, במיוחד אדומה.', heldTooMuch: 'כשליריב נשארו מעט קלפים, מורידים כל מה שאפשר.' };
-TIPS.liveRank = TIPS.knownPair; TIPS.safeThrow = TIPS.knownPair; TIPS.meldedPairAway = TIPS.brokePair; TIPS.junkTake = TIPS.lateTake; TIPS.simTake = TIPS.knownPair;
-const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed' };
+TIPS.liveRank = TIPS.knownPair; TIPS.safeThrow = TIPS.knownPair; TIPS.meldedPairAway = TIPS.brokePair; TIPS.junkTake = TIPS.lateTake; TIPS.simTake = TIPS.knownPair; TIPS.turnThrow = TIPS.knownPair;
+const LESSON = { brokePair: 'pair', meldedPairAway: 'pair', knownPair: 'feed', liveRank: 'feed', simTake: 'feed', turnThrow: 'feed' };
 function saidThisRound(code, round, set) {
   const k = `said:${code}:${round}`;
   if (set) { try { sessionStorage.setItem(k, JSON.stringify([...set])); } catch {} return set; }
@@ -909,14 +911,34 @@ const tipLine = x => (x.tipK && TIPS[x.tipK] ? `<div class="tip">📌 פעם ש�
 // The gain is the expected difference in this round's result; near the end of the game it is mostly about winning it.
 const ptsText = x => (Math.max(...(st.game?.scores || [0])) >= 8000 ? 'משפר את הסיכוי לנצח במשחק' : x.gain >= 600 ? 'בהרבה נקודות' : `בערך ${Math.round(x.gain / 10) * 10} נקודות בסיבוב הזה`);
 // Going out or playing on: always with the verdict and by how much, also when it is close.
+// The moves of a way to go out, in words: "להוריד Q♠Q♣Q♦, להוסיף 4♦ לסדרת ה-4, ולזרוק Q♠".
+function lineText(acts, seat) {
+  const t = seat & 1, ms = st.game?.melds?.[t] || [], parts = [];
+  for (const x of acts) if (x.type === 'meld') for (const op of x.ops) {
+    const m = op.to != null ? ms.find(y => y.id === op.to) : null, cs = `<span dir="ltr" class="cs">${op.cards.map(small).join('')}</span>`;
+    parts.push(op.to == null ? `להוריד ${cs}` : `להוסיף ${cs} ${m ? (m.type === 'seq' ? 'לרצף' : `לסדרת ${rkThe(m.rank)}`) : 'לסדרה שעל השולחן'}`);
+  }
+  const d = acts.at(-1); parts.push(`ולזרוק ${small(d.card)}`);
+  return parts.join(', ');
+}
+const CLOSE = c => (c?.seq ? 'קנסטה עולה (1,500)' : c?.clean ? 'קנסטה אדומה (500)' : c?.dirty ? 'קנסטה שחורה (300)' : '');
+// Going out or playing on: always with the verdict and by how much, also when it is close.
+// Near 10,000 the chance of ending the game in this round says more than points.
 function outText(x) {
-  const w = x.why?.[0] || {}, close = x.gain < 30 || x.gain < 2 * x.se, n = Math.round(x.gain / 10) * 10;
+  const w = x.why?.find(y => y.k === 'outCall') || {}, bo = x.why?.find(y => y.k === 'betterOut');
+  const facts = [w.oppCan ? '' : 'להם עוד לא הייתה קנסטה', w.opp ? `ביד שלהם ${w.opp} קלפים` : '', w.mate > 1 ? `לשותף ${w.mate}` : w.mate === 1 ? 'לשותף קלף אחד' : ''].filter(Boolean).join(', ');
+  const tail = facts ? ` (${facts})` : '';
+  const boText = bo ? `${bo.went ? 'היה אפשר לצאת טוב יותר' : 'הדרך הטובה לצאת'}: ${lineText(bo.acts, x.seat)}.${CLOSE(bo.closes) ? ` ככה נסגרת גם ${CLOSE(bo.closes)}` : ''}${bo.went ? `${CLOSE(bo.closes) ? ', ' : ' זה שווה '}${pts(bo.pts)} נקודות יותר.` : '.'}${bo.went && bo.winAlt >= 50 && bo.winMine < 50 ? ' <b>וזה היה מסיים את המשחק בניצחון כבר עכשיו!</b>' : ''}` : '';
+  if (x.how) return `נכון היה לצאת, אבל ${boText}`; // went out rightly, in a weaker way
+  const winTalk = w.winGo != null && Math.abs(w.winGo - w.winStay) >= 10;
+  const close = x.gain < 30 || x.gain < 2 * x.se, n = Math.round(x.gain / 10) * 10;
   const better = x.went === (x.verdict === 'best') ? 'לצאת' : 'להמשיך';
-  const head = close ? `${x.went ? 'יצאת' : 'נשארת'}, וזה כמעט אותו דבר: לדעתי ${better} היה טוב יותר רק בערך ${n} נקודות, בתוך טעות ההדמיות.`
+  const amount = winTalk ? `הסיכוי לסגור את המשחק כבר בסיבוב הזה: ${w.winGo}% כשיוצאים, ${w.winStay}% כשממשיכים.` : '';
+  const head = winTalk ? (x.went ? (x.verdict === 'best' ? 'טוב שיצאת.' : 'לדעתי לא היה כדאי לצאת עדיין.') : (x.verdict === 'best' ? 'טוב שלא יצאת.' : 'היה כדאי לצאת.')) + ' ' + amount
+    : close ? `${x.went ? 'יצאת' : 'נשארת'}, וזה כמעט אותו דבר: לדעתי ${better} היה טוב יותר רק בערך ${n} נקודות, בתוך טעות ההדמיות.`
     : x.went ? (x.verdict === 'best' ? `טוב שיצאת: זה היה עדיף על להמשיך בערך ${n} נקודות.` : `לדעתי לא היה כדאי לצאת עדיין: להמשיך היה שווה בערך ${n} נקודות יותר.`)
     : (x.verdict === 'best' ? `טוב שלא יצאת: להמשיך היה עדיף בערך ${n} נקודות.` : `היה כדאי לצאת: בערך ${n} נקודות יותר מלהמשיך.`);
-  const facts = [w.oppCan ? '' : 'להם עוד לא הייתה קנסטה', w.opp ? `ביד שלהם ${w.opp} קלפים` : '', w.mate > 1 ? `לשותף ${w.mate}` : w.mate === 1 ? 'לשותף קלף אחד' : ''].filter(Boolean).join(', ');
-  return `${head}${facts ? ` (${facts})` : ''}`;
+  return `${head}${tail}${bo ? ' ' + (bo.went ? 'וגם אם כבר יוצאים: ' + boText.replace('היה אפשר לצאת טוב יותר: ', '') : boText) : ''}`;
 }
 function outLine() { // shown with the round's score: the coach's call on my last chance to go out
   if (st.seat < 0 || coachLvl === 'off') return '';
@@ -926,7 +948,7 @@ function outLine() { // shown with the round's score: the coach's call on my las
 }
 function coachText(x) {
   if (x.kind === 'out') return outText(x);
-  if (x.kind === 'turn') return `בתור הזה: ${(x.why || []).map(w => whyText(w, x)).join(' ')} (${ptsText(x)})${tipLine(x)}`;
+  if (x.kind === 'turn') return `בתור הזה: ${(x.why || []).map(w => whyText(w, x)).join(' ')}${x.after && x.why?.some(w => w.k === 'turnThrow') ? ` ואכן, אחרי שזרקת ${small(x.why.find(w => w.k === 'turnThrow').card)}, ${esc(N(x.after.who))} לקח את הקופה (${x.after.n} קלפים).` : ''} (${ptsText(x)})${tipLine(x)}`;
   const pts = ptsText(x);
   const fed = x.after && x.kind === 'discard' && x.verdict === 'worse' ? `ואכן, אחרי שזרקת ${small(x.mine.a.card)}, ${esc(N(x.after.who))} לקח את הקופה (${x.after.n} קלפים).` : '';
   const why = [...(x.why || []).map(w => whyText(w, x)), fed].filter(Boolean).join(' ');

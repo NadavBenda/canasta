@@ -559,21 +559,22 @@ function boldEval(g, T, B) {
 // horizon: stop after that many moves past the studied move and evaluate the position (null: play to the end of the round)
 function rolloutStats(g, seat, acts, P, horizon = null) {
   const team = seat & 1, next = (seat + 1) & 3, before = canCount(g.melds[team]), t0 = g.turns;
-  const st = { took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 };
+  const st = { took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0, win: 0 };
+  for (let r = 4; r <= 14; r++) st['tk' + r] = 0; // pile takes by our team, by the rank on top (stripped before reporting)
   let a = null, guard = 0, nextSeen = false, moves = -1;
   for (let j = 0; j < acts.length - 1; j++) E.act(g, seat, acts[j]);
   a = acts[acts.length - 1];
   while (true) {
     if (a) {
       if (!nextSeen && g.turn === next && g.phase === 'draw') { nextSeen = true; if (a.type === 'take') { st.took = 1; st.pile = g.pile.length; } }
-      if (a.type === 'take' && (g.turn & 1) === team) st.weTook++;
+      if (a.type === 'take' && (g.turn & 1) === team) { st.weTook++; const tr = RANK[g.pile[g.pile.length - 1]]; if (tr >= 4) st['tk' + tr]++; }
       E.act(g, g.turn, a); a = null; moves++;
     }
     if (g.phase === 'roundEnd' || g.phase === 'gameOver') {
       const r = g.result, after = canCount(g.melds[team]);
       st.clean = after.clean - before.clean; st.dirty = after.dirty - before.dirty; st.seq = after.seq - before.seq;
       if (r.out >= 0) (r.out & 1) === team ? (st.weOut = 1) : (st.oppOut = 1);
-      st.caught = r.teams[team].canasta ? 0 : 1; st.hand = r.teams[team].hand; st.turns = g.turns - t0;
+      st.caught = r.teams[team].canasta ? 0 : 1; st.hand = r.teams[team].hand; st.turns = g.turns - t0; st.win = g.phase === 'gameOver' && g.winner === team ? 1 : 0;
       return { x: value(g, team), st };
     }
     if (horizon != null && moves >= horizon) { // cut short: what is known so far, and the evaluated position
@@ -602,7 +603,7 @@ function coachCands(v, a, P, p) {
   return { kind: 'discard', cands }; // going out or not is judged on its own (coachOut)
 }
 // Play every candidate (a list of actions) to the end of the round on the same random deals.
-function runCands(v, cands, budget, P, stopped, h = null) {
+function runCands(v, cands, budget, P, stopped, h = null, raw = false) {
   const n = cands.length, sum = new Float64Array(n), sq = new Float64Array(n), stats = cands.map(() => ({ took: 0, pile: 0, weTook: 0, clean: 0, dirty: 0, seq: 0, weOut: 0, oppOut: 0, caught: 0, hand: 0, turns: 0 }));
   const half = [0, 1].map(() => ({ sum: new Float64Array(n), sq: new Float64Array(n), k: 0 })); // even samples choose, odd ones measure
   const t0 = Date.now(), end = t0 + budget; let k = 0;
@@ -625,9 +626,9 @@ function runCands(v, cands, budget, P, stopped, h = null) {
   const pickM = i => C.sum[i] / C.k, mean = i => M.sum[i] / M.k, se = i => Math.sqrt(Math.max(1, M.sq[i] / M.k - mean(i) ** 2) / M.k);
   let best = 0; for (let i = 1; i < n; i++) if (pickM(i) > pickM(best)) best = i;
   let second = -1; for (let i = 0; i < n; i++) if (i !== best && (second < 0 || pickM(i) > pickM(second))) second = i;
-  if (best !== 0 && mean(best) <= 0) return null; // the other half did not confirm it
+  if (best !== 0 && mean(best) <= 0 && !raw) return null; // the other half did not confirm it
   const avg = i => { const s = {}; for (const f in stats[i]) s[f] = Math.round((stats[i][f] / k) * 100) / 100; s.pile = stats[i].took ? Math.round(stats[i].pile / stats[i].took) : 0; return s; };
-  const out = { samples: k, mineIdx: 0, mine: { a: cands[0][cands[0].length - 1], acts: cands[0], st: avg(0) } };
+  const out = { samples: k, mineIdx: 0, mine: { a: cands[0][cands[0].length - 1], acts: cands[0], st: avg(0) }, means: cands.map((_, i) => Math.round(mean(i))), ses: cands.map((_, i) => Math.round(se(i))) };
   if (best !== 0) Object.assign(out, { verdict: 'worse', bestIdx: best, gain: Math.round(mean(best)), se: Math.round(se(best)), best: { a: cands[best][cands[best].length - 1], acts: cands[best], st: avg(best) } });
   else Object.assign(out, { verdict: 'best', bestIdx: second, gain: Math.round(-mean(second)), se: Math.round(se(second)), best: { a: cands[second][cands[second].length - 1], acts: cands[second], st: avg(second) } });
   return out;
@@ -670,6 +671,43 @@ function closeOps(s, p) {
   }
   return null;
 }
+// ---- going out: which way of going out scores most ----
+// Once a person goes out the round is over, so different ways of going out differ only in what ends up on the table:
+// card points and canasta bonuses (and whether that reaches 10,000). That is exact, no simulation needed.
+function applyLine(s, line) { // the team's melds after the line's melds, or null when illegal
+  const g = { sim: true, hands: [], melds: s.melds.slice(), scores: s.scores, nextMeld: s.nextMeld ?? 1000, phase: 'play', turn: s.seat, known: [[], [], [], []], log: [] };
+  g.hands[s.seat] = s.hand.slice();
+  try { for (const x of line.slice(0, -1)) E.meld(g, s.seat, x.ops); } catch (e) { if (e.rule) return null; throw e; }
+  const last = line[line.length - 1];
+  if (g.hands[s.seat].length !== 1 || g.hands[s.seat][0] !== last.card || !E.hasCanasta(g.melds[s.seat & 1])) return null;
+  return g.melds[s.seat & 1];
+}
+const tableScore = ms => ms.reduce((t, m) => t + E.sumVal(m.cards) + E.meldBonus(m), 0);
+function flatOps(s, ms) { // the melds after a line, as one list of ops from the start of the turn
+  const ops = [];
+  for (const m of ms) { const was = s.melds[s.seat & 1].find(x => x.id === m.id);
+    if (!was) ops.push({ cards: m.cards.slice() }); else if (m.cards.length > was.cards.length) ops.push({ to: m.id, cards: m.cards.filter(c => !was.cards.includes(c)) }); }
+  return ops;
+}
+export function bestGoOut(s, line) {
+  let ms = applyLine(s, line); if (!ms) return null;
+  let cur = { line, score: tableScore(ms) }; const start = cur.score;
+  for (let round = 0; round < 3; round++) { // swap the thrown card with one that was laid down, a few times over
+    const ops = flatOps(s, ms), d = cur.line[cur.line.length - 1].card; let best = null;
+    const homes = [...s.melds[s.seat & 1].map(m => ({ to: m.id })), ...ops.map((o, i) => ({ op: i }))];
+    for (let i = 0; i < ops.length; i++) for (const x of ops[i].cards) for (const h of homes) {
+      const o2 = ops.map(o => ({ ...o, cards: o.cards.filter(c => c !== x) }));
+      if (h.op != null) o2[h.op].cards.push(d); else { const t = o2.find(o => o.to === h.to); t ? t.cards.push(d) : o2.push({ to: h.to, cards: [d] }); }
+      const ops2 = o2.filter(o => o.cards.length), l2 = [...(ops2.length ? [{ type: 'meld', ops: ops2 }] : []), { type: 'discard', card: x }];
+      const m2 = applyLine(s, l2); if (!m2) continue;
+      const sc = tableScore(m2); if (sc > (best?.score ?? cur.score)) best = { line: l2, score: sc, ms: m2 };
+    }
+    if (!best) break; cur = best; ms = best.ms;
+  }
+  if (cur.score <= start) return null;
+  const before = canCount(applyLine(s, line)), after = canCount(ms);
+  return { line: cur.line, pts: cur.score - start, closes: { clean: after.clean - before.clean, dirty: after.dirty - before.dirty, seq: after.seq - before.seq } };
+}
 // Going out or playing on: judged from the start of the turn, whenever going out was possible.
 // Each way is played to the end of the round on the same deals; "playing on" is the best of a few reasonable turns
 // that keep the round alive. null when going out was not an option.
@@ -682,28 +720,37 @@ export function coachOut(s, acts, a, budget = 4000, P = DEFAULTS, stopped = () =
     const used = new Set(ops.flatMap(op => op.cards)), left = s.hand.filter(c => !used.has(c)); if (left.length !== 1) return null;
     go = [...(ops.length ? [{ type: 'meld', ops }] : []), { type: 'discard', card: left[0] }];
   }
+  const alt = bestGoOut(s, go); // a better way to go out with the same cards (e.g. closing a canasta on the way)
+  if (alt) go = alt.line;
   const stays = [], seen = new Set();
   const add = t => { if (!t || s.hand.length - laid(t) < 2) return; const k = JSON.stringify(t); if (!seen.has(k)) { seen.add(k); stays.push(t); } };
   if (!went) add(mine);
   for (const [mode, keep] of [['hold', went ? null : a.card], ['heur'], ['heur', went ? null : a.card]]) add(planTurn(s, mode, P, keep));
   if (!stays.length) return null;
-  const lines = [go, ...stays], xs = lines.map(() => []), end = Date.now() + budget; let k = 0;
+  const lines = [go, ...stays], xs = lines.map(() => []), wins = lines.map(() => 0), end = Date.now() + budget; let k = 0, mineX = 0, mineWin = 0;
   const diff = (i, par) => { let t = 0, q = 0, c = 0; for (let j = par; j < k; j += 2) { const d = xs[0][j] - xs[i][j]; t += d; q += d * d; c++; } const m = t / c; return { m, se: Math.sqrt(Math.max(1, q / c - m * m) / c) }; };
   const bestStay = () => { let b = 1; for (let i = 2; i < lines.length; i++) if (diff(i, 0).m < diff(b, 0).m) b = i; return b; }; // even deals choose, odd deals measure
   while (k < 1500 && (CFG.samples ? k < CFG.samples : Date.now() < end && !(k >= 100 && stopped()))) {
     const base = sample(s);
     for (let i = 0; i < lines.length; i++) {
-      try { xs[i].push(rolloutStats(clone(base), s.seat, lines[i], P).x); }
+      try { const r = rolloutStats(clone(base), s.seat, lines[i], P); xs[i].push(r.x); wins[i] += r.st.win; }
       catch (e) { if (!e.rule) throw e; return null; }
     }
+    if (went && alt) { const r = rolloutStats(clone(base), s.seat, mine, P); mineX += r.x - xs[0][k]; mineWin += r.st.win; } // the way it was done (ends the round: exact)
     k++;
     if (!CFG.samples && k >= 200 && k % 50 === 0) { const d = diff(bestStay(), 1); if (Math.abs(d.m) > 4 * d.se + 80) break; }
   }
   if (k < 20) return null;
-  const d = diff(bestStay(), 1), p = prep(s), shouldGo = d.m > 0;
-  return { kind: 'out', went, verdict: went === shouldGo ? 'best' : 'worse', gain: Math.round(Math.abs(d.m)), se: Math.round(d.se), samples: k, pile: s.pile.length, next: (s.seat + 1) & 3,
-    why: [{ k: 'outCall', oppCan: p.oppCan, opp: s.counts[(s.seat + 1) & 3] + s.counts[(s.seat + 3) & 3], mate: s.counts[(s.seat + 2) & 3] }],
-    snap: snapOf(s, { thrown: null, better: null }) };
+  const bs = bestStay(), d = diff(bs, 1), p = prep(s), shouldGo = d.m > 0;
+  const call = { k: 'outCall', oppCan: p.oppCan, opp: s.counts[(s.seat + 1) & 3] + s.counts[(s.seat + 3) & 3], mate: s.counts[(s.seat + 2) & 3] };
+  // the chance of winning the whole game in this round, when it is in play at all
+  const wGo = Math.round(100 * wins[0] / k), wStay = Math.round(100 * wins[bs] / k);
+  if (wGo >= 3 || wStay >= 3 || Math.max(...s.scores) >= E.RULES.target - 3000) Object.assign(call, { winGo: wGo, winStay: wStay });
+  const why = [call], lost = went && alt ? Math.round(-mineX / k) : 0; // what the way of going out cost, against the best way
+  if (alt) why.unshift({ k: 'betterOut', acts: alt.line, pts: alt.pts, closes: alt.closes, winMine: went ? Math.round(100 * mineWin / k) : null, winAlt: wGo, went });
+  if (went && alt && shouldGo) return { kind: 'out', how: true, went, verdict: 'worse', gain: lost, se: 1, samples: k, pile: s.pile.length, next: (s.seat + 1) & 3, why, snap: snapOf(s, { thrown: null, better: null }) };
+  return { kind: 'out', went, verdict: went === shouldGo ? 'best' : 'worse', gain: Math.round(Math.abs(d.m)) + (went && !shouldGo ? lost : 0), se: Math.round(d.se), samples: k, pile: s.pile.length, next: (s.seat + 1) & 3,
+    why: !went && !shouldGo ? [call] : why, snap: snapOf(s, { thrown: null, better: null }) };
 }
 export function coachEval(v, a, budget = 900, P = DEFAULTS, stopped = () => false, extra = null) {
   const out = [], p = prep(v);
@@ -732,17 +779,39 @@ export function coachEval(v, a, budget = 900, P = DEFAULTS, stopped = () => fals
         const r = runCands(s, cands, budget / 2, P, stopped);
         if (r) {
           Object.assign(r, { kind: 'turn', pile: s.pile.length, next: (s.seat + 1) & 3 });
-          r.why = turnWhy(s, ps, r, acts, close);
+          const split = r.verdict === 'worse' ? splitTurn(s, human, r.best.acts, budget / 4, P, stopped) : null;
+          r.why = turnWhy(s, ps, r, acts, close, split);
           if (r.why) { r.snap = snapOf(s, { thrown: a.card, better: null }); out.push(r); }
         }
       }
     }
   }
+  for (const x of out) { delete x.means; delete x.ses; for (const k of ['mine', 'best']) if (x[k]?.st) for (let r = 4; r <= 14; r++) delete x[k].st['tk' + r]; }
   return out.length ? out : null; // no concrete reason a person can act on: say nothing
 }
+// A turn is what was laid down plus the card thrown. When the better turn differs in both, which part carried the difference?
+// Plays "my melds + the better throw" and "the better melds + my throw" on the same deals.
+function splitTurn(s, mine, best, budget, P, stopped) {
+  const melds = l => l.filter(x => x.type === 'meld'), card = l => l[l.length - 1].card;
+  if (cardKey(card(mine)) === cardKey(card(best)) || JSON.stringify(melds(mine)) === JSON.stringify(melds(best))) return null;
+  const ok = l => { const g = { sim: true, hands: [], melds: s.melds.slice(), scores: s.scores, nextMeld: s.nextMeld ?? 1000, phase: 'play', turn: s.seat, known: [[], [], [], []], log: [] };
+    g.hands[s.seat] = s.hand.slice(); try { for (const x of melds(l)) E.meld(g, s.seat, x.ops); } catch (e) { if (e.rule) return false; throw e; }
+    return g.hands[s.seat].includes(card(l)) && g.hands[s.seat].length >= 2; };
+  const H = [...melds(mine), { type: 'discard', card: card(best) }], K = [...melds(best), { type: 'discard', card: card(mine) }];
+  if (!ok(H) || !ok(K)) return null;
+  const r = runCands(s, [mine, H, K], budget, P, stopped, null, true); if (!r) return null;
+  return { throwPart: r.means[1], meldPart: r.means[2], card: card(mine), better: card(best) };
+}
 // Reasons about laying down and keeping, from the start of the turn.
-function turnWhy(s, p, o, acts, close) {
+function turnWhy(s, p, o, acts, close, split = null) {
   const worse = o.verdict === 'worse'; if (!worse) return null;
+  // the throw carried the difference, not what was laid down: say that, and leave out reasons about laying down
+  if (split && split.throwPart >= Math.max(0.6 * o.gain, 25) && split.meldPart <= split.throwPart / 2) {
+    const u = unseen(s), next = (s.seat + 1) & 3;
+    return [{ w: 70, k: 'turnThrow', card: split.card, better: split.better, meldPart: Math.max(0, Math.round(split.meldPart)), throwPart: Math.round(split.throwPart),
+      fb: rankFacts(s, p, u, RANK[split.card], next), fg: rankFacts(s, p, u, RANK[split.better], next) }];
+  }
+  const u = unseen(s);
   const G = o.best.st, B = o.mine.st, goodActs = o.best.acts, R = [];
   const melded = acts.flatMap(x => x.ops.flatMap(op => op.cards)), goodMelded = goodActs.filter(x => x.type === 'meld').flatMap(x => x.ops.flatMap(op => op.cards));
   const cansG = G.clean + G.dirty + G.seq, cansB = B.clean + B.dirty + B.seq;
@@ -754,7 +823,10 @@ function turnWhy(s, p, o, acts, close) {
   }
   for (let r = 4; r <= 14; r++) { // laid down a whole pair that was the ticket to the pile
     const had = p.nat[r].length, gone = melded.filter(c => RANK[c] === r).length;
-    if (had >= 2 && gone >= had - 1 && had - gone < 2 && goodMelded.filter(c => RANK[c] === r).length <= had - 2 && G.weTook - B.weTook >= 0.08) { R.push({ w: 60, k: 'meldedPairAway', rank: r }); break; }
+    // only a live rank: the opponents (who throw to us) have no set of it, and at least two more are out there;
+    // and in the simulations the pair really did take piles with that rank on top
+    const live = !p.opp.some(m => m.type === 'set' && m.rank === r) && u.rk[r] >= 2;
+    if (had >= 2 && gone >= had - 1 && had - gone < 2 && goodMelded.filter(c => RANK[c] === r).length <= had - 2 && live && (G['tk' + r] ?? 0) - (B['tk' + r] ?? 0) >= 0.05) { R.push({ w: 60, k: 'meldedPairAway', rank: r, out: u.rk[r] }); break; }
   }
   const oppCan = E.hasCanasta(s.melds[1 - p.team]), oppMin = Math.min(s.counts[(s.seat + 1) & 3], s.counts[(s.seat + 3) & 3]);
   if (!melded.length && goodMelded.length >= 2 && oppCan && oppMin <= 4 && B.hand - G.hand >= 40) {

@@ -162,3 +162,13 @@ test('a round with a meld taken back (undo) still replays exactly', async () => 
   }
   assert.ok(done >= 3, 'rounds with an undo: ' + done);
 });
+test('coach: a better way to go out (close a canasta on the way) is found exactly', async () => {
+  const { bestGoOut } = await import('../bot.js');
+  const fours = [0, 1, 2, 3, 0, 1].map((s, i) => id(4, s, i >> 2)), Q = [id(12, 0), id(12, 3), id(12, 2), id(12, 0, 1)], d4 = id(4, 2, 1);
+  const s = { seat: 0, hand: [...Q, d4], scores: [0, 0], nextMeld: 10, melds: [[{ id: 1, type: 'set', rank: 13, cards: K(7) }, { id: 2, type: 'set', rank: 4, cards: fours }], []] };
+  const alt = bestGoOut(s, [{ type: 'meld', ops: [{ cards: Q }] }, { type: 'discard', card: d4 }]);
+  assert.ok(alt && alt.closes.clean === 1, 'closes the red canasta of 4s');
+  assert.equal(alt.pts, 500 + 5 - 10);
+  assert.equal(alt.line.at(-1).type, 'discard'); assert.equal(E.RANK[alt.line.at(-1).card], 12);
+  assert.equal(bestGoOut(s, alt.line), null, 'nothing better than the best');
+});
